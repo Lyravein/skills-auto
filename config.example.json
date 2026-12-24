@@ -1,15 +1,32 @@
 {
-  "threshold": 1.5,
+  "threshold": 2.2,
   "margin": 1.3,
+  "minLexicalMatches": 2,
   "maxSkills": 1,
   "maxInjectChars": 9500,
   "disabledSkills": ["auto-skill-router"],
   "extraSkillDirs": [],
+  "stateMaxAgeDays": 7,
+  "stateDir": "",
   "llm": {
     "enabled": false,
     "baseUrl": "",
     "model": "",
     "apiKeyEnv": "SKILLS_AUTO_API_KEY",
     "timeoutMs": 8000
+  },
+  "embedding": {
+    "enabled": false,
+    "provider": "ollama",
+    "cacheDir": "",
+    "baseUrl": "http://127.0.0.1:11434",
+    "model": "qwen3-embedding:0.6b",
+    "highThreshold": 0.62,
+    "mediumThreshold": 0.5,
+    "margin": 0.06,
+    "mediumMargin": 0.03,
+    "keepAlive": "30m",
+    "timeoutMs": 2500,
+    "fallbackToLexical": true
   }
 }
