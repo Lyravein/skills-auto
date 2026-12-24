@@ -1,8 +1,8 @@
 // OpenCode V2 plugin adapter for skills-auto.
 //
-// This file is a thin transport: it asks the shared core which skill matches
-// the prompt, then attaches that skill to the prompt (or falls back to
-// injecting the skill text when OpenCode does not know the skill).
+// This file is a thin transport: it asks the shared core which skills match
+// the prompt, attaches the known ones to the prompt, and injects the text of
+// unknown skills. Medium confidence results inject a hint and attach nothing.
 //
 // Load it by symlinking this file into ~/.config/opencode/plugins/ (or
 // .opencode/plugins/), or by adding this package to `plugins` in opencode.json.
@@ -55,7 +55,8 @@ const SkillsAutoPlugin = {
   id: "skills-auto",
 
   async setup(ctx) {
-    const { route } = await loadCore()
+    const { route, buildInjection, loadConfig } = await loadCore()
+    const cfg = loadConfig()
     const cwd = ctx?.location?.directory || process.cwd()
 
     await ctx?.session?.hook?.("prompt", async (event) => {
@@ -73,18 +74,38 @@ const SkillsAutoPlugin = {
       } catch {
         return
       }
-      if (!result?.skill || !result.injection) return
+      if (!result?.injection) return
 
-      const id = result.skill.id
-      const known = await knownSkillIds(ctx)
-      if (known.has(id)) {
-        event.prompt.skills ??= []
-        if (!event.prompt.skills.some((s) => String(s?.id ?? "") === id)) {
-          event.prompt.skills.push({ id })
-        }
+      // Medium confidence is a hint only: prepend the hint text and never
+      // attach hint-only skills to event.prompt.skills.
+      if (result.confidence === "medium") {
+        event.prompt.text = `${result.injection}\n\n${prompt}`
         return
       }
-      event.prompt.text = `${result.injection}\n\n${prompt}`
+
+      const chosen = Array.isArray(result.skills)
+        ? result.skills
+        : result.skill
+          ? [result.skill]
+          : []
+      if (!chosen.length) return
+
+      const known = await knownSkillIds(ctx)
+      const unknown = []
+      for (const skill of chosen) {
+        const id = String(skill?.id ?? "")
+        if (known.has(id)) {
+          event.prompt.skills ??= []
+          if (!event.prompt.skills.some((s) => String(s?.id ?? "") === id)) {
+            event.prompt.skills.push({ id })
+          }
+        } else {
+          unknown.push(skill)
+        }
+      }
+      if (!unknown.length) return
+      const injection = buildInjection(unknown, { maxChars: cfg.maxInjectChars, confidence: "high" })
+      if (injection) event.prompt.text = `${injection}\n\n${prompt}`
     })
   },
 }
