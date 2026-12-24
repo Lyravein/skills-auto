@@ -1,0 +1,20 @@
+{
+  "name": "skills-auto",
+  "version": "0.1.0",
+  "description": "Prompt-driven automatic skill router for OpenCode, Claude Code, and Antigravity",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "skills-route": "./bin/skills-route.mjs"
+  },
+  "exports": {
+    ".": "./adapters/opencode/skills-auto.js",
+    "./core": "./bin/skills-route.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "skills-auto",
+  "displayName": "Skills Auto",
+  "version": "0.1.0",
+  "description": "Automatically selects and injects the best matching skill when a prompt matches a skill description.",
+  "author": {
+    "name": "lyravein"
+  },
+  "license": "MIT"
+}

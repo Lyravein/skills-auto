@@ -1,0 +1,15 @@
+{
+  "threshold": 1.5,
+  "margin": 1.3,
+  "maxSkills": 1,
+  "maxInjectChars": 9500,
+  "disabledSkills": ["auto-skill-router"],
+  "extraSkillDirs": [],
+  "llm": {
+    "enabled": false,
+    "baseUrl": "",
+    "model": "",
+    "apiKeyEnv": "SKILLS_AUTO_API_KEY",
+    "timeoutMs": 8000
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "skills-auto",
+  "version": "0.1.0",
+  "description": "Automatically selects and injects the best matching skill when a prompt matches a skill description.",
+  "author": {
+    "name": "lyravein"
+  },
+  "license": "MIT"
+}
