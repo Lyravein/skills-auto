@@ -17,12 +17,14 @@ import { buildIndex, exactMatch, isChitchat, scoreSkills } from "../lib/lexical.
 import { buildInjection, formatOutput } from "../lib/injection.mjs"
 import { scoreEmbedding } from "../lib/embedding.mjs"
 import { llmRoute } from "../lib/llm.mjs"
+import { runSetup } from "../lib/setup.mjs"
 
 export { DEFAULT_CONFIG, loadConfig } from "../lib/config.mjs"
 export { resetSession } from "../lib/state.mjs"
 export { discoverSkills, parseFrontmatter, parseSkillFile } from "../lib/discovery.mjs"
 export { buildIndex, scoreSkills, tokenize, stem } from "../lib/lexical.mjs"
 export { buildInjection, formatOutput } from "../lib/injection.mjs"
+export { runSetup } from "../lib/setup.mjs"
 
 export async function route({
   prompt = "",
@@ -292,6 +294,34 @@ async function main() {
       debug: Boolean(argv.debug) || process.env.SKILLS_AUTO_DEBUG === "1",
     })
     if (result.output) process.stdout.write(result.output)
+    return
+  }
+
+  if (command === "setup") {
+    const allowed = ["model", "base-url", "config", "skip-pull", "dry-run"]
+    for (const key of Object.keys(argv)) {
+      if (key === "_") continue
+      if (!allowed.includes(key)) {
+        process.stderr.write(`skills-route: unknown option "--${key}" for setup\n`)
+        process.exitCode = 2
+        return
+      }
+    }
+    for (const key of ["model", "base-url", "config"]) {
+      if (argv[key] === true) {
+        process.stderr.write(`skills-route: --${key} requires a value\n`)
+        process.exitCode = 2
+        return
+      }
+    }
+    const result = await runSetup({
+      model: argv.model,
+      baseUrl: argv["base-url"],
+      configPath: argv.config,
+      skipPull: Boolean(argv["skip-pull"]),
+      dryRun: Boolean(argv["dry-run"]),
+    })
+    process.exitCode = result.exitCode
     return
   }
 

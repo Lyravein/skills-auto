@@ -143,6 +143,7 @@ test("lib modules stay under 300 lines", () => {
     const lines = fs.readFileSync(path.join(libDir, name), "utf8").split(/\r?\n/).length
     assert.ok(lines < 300, `${name} has ${lines} lines`)
   }
+  assert.ok(fs.readFileSync(path.join(libDir, "setup.mjs"), "utf8").split(/\r?\n/).length < 250)
 })
 
 test("ARCHITECTURE.md lists every lib module", () => {
@@ -155,6 +156,7 @@ test("ARCHITECTURE.md lists every lib module", () => {
     "injection.mjs",
     "embedding.mjs",
     "llm.mjs",
+    "setup.mjs",
   ]) {
     assert.ok(content.includes(name), `ARCHITECTURE.md is missing ${name}`)
   }

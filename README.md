@@ -80,6 +80,21 @@ cross-lingual requests. It talks to a local Ollama server over
 
 Prerequisite: a running Ollama instance, installed separately.
 
+Fast path: one command probes Ollama, pulls the embedding model only when it
+is missing, verifies `POST /api/embed`, and merges `embedding.enabled: true`
+into `config.json` without dropping any other keys:
+
+```bash
+npm run setup
+```
+
+Flags: `--model NAME`, `--base-url URL`, `--config PATH`, `--skip-pull`, and
+`--dry-run` (plans every step and writes nothing). Exit codes: `0` success,
+`1` a setup step failed (probe, model, pull, embed, or config), `2` an unknown
+flag or a missing flag value.
+
+Manual path, if you prefer to run the steps yourself:
+
 ```bash
 ollama pull qwen3-embedding:0.6b
 ```
@@ -234,10 +249,15 @@ node bin/skills-route.mjs route --prompt "bikin banner promosi" --format text
 echo '{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/repo","prompt":"..."}' \
   | node bin/skills-route.mjs route --stdin --format claude
 node bin/skills-route.mjs reset --session s1
+node bin/skills-route.mjs setup [--model NAME] [--base-url URL] [--config PATH] [--skip-pull] [--dry-run]
 ```
 
 Options include `--cwd`, `--format`, `--stdin`, `--session`, `--state-dir`,
 `--max-chars`, `--reset`, `--no-global`, `--debug`, and `--prompt`.
+
+`setup` exits `0` when setup succeeded (including dry runs), `1` when a setup
+step failed (probe, model, pull, embed, or config), and `2` on an unknown flag
+or a missing flag value.
 
 Formats: `text`, `json`, `claude`, `portable`, `antigravity`, `opencode`.
 
@@ -292,7 +312,8 @@ skills-auto/
 │   ├── lexical.mjs                 # tokenizer, TF-IDF index, scoring, exact match
 │   ├── injection.mjs               # tiered injection and output formats
 │   ├── embedding.mjs               # Ollama client, vector cache, cosine, tiering
-│   └── llm.mjs                     # optional OpenAI-compatible tie-breaker
+│   ├── llm.mjs                     # optional OpenAI-compatible tie-breaker
+│   └── setup.mjs                   # one-command Ollama setup
 ├── adapters/
 │   ├── opencode/skills-auto.js     # OpenCode V2 plugin adapter
 │   └── antigravity-native/         # native Antigravity plugin (CLI/IDE)

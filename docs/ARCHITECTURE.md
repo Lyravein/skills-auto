@@ -17,6 +17,7 @@ stays under 300 lines.
 | `lib/injection.mjs` | Full and hint injection, client output shapes | `buildInjection`, `formatOutput`, `escapeXmlAttr` |
 | `lib/embedding.mjs` | Ollama client, vector cache, cosine, tiering | `embedTexts`, `scoreEmbedding`, `loadVectorCache`, `saveVectorCache`, `cosine`, `classifySimilarity` |
 | `lib/llm.mjs` | Optional OpenAI-compatible tie-breaker | `llmRoute` |
+| `lib/setup.mjs` | One-command Ollama setup: probe, pull, embed smoke test, atomic config merge | `runSetup`, `resolveConfigPath`, `defaultRunPull` |
 | `bin/skills-route.mjs` | Public facade: pipeline orchestration, CLI, re-exports | all public exports listed in the spec |
 | `adapters/opencode/skills-auto.js` | OpenCode plugin: attaches known skills, prepends hints and unknown skill blocks | default plugin object |
 | `adapters/antigravity-native/route.mjs` | Antigravity native hook shim over `routeFromStdin` | script entrypoint |
@@ -54,3 +55,6 @@ margin is always enforced; `llm.enabled` only adds the tie-breaker.
   `embedding.cacheDir`, then `~/.cache/skills-auto`.
 - Config: `SKILLS_AUTO_CONFIG`, then `config.json` in the package root, then
   built-in defaults. Invalid JSON falls back to defaults.
+- Setup: `skills-route setup` writes `embedding.enabled: true`,
+  `embedding.baseUrl`, and `embedding.model` into the resolved config path and
+  preserves all other keys.
