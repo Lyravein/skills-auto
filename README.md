@@ -100,7 +100,7 @@ prompt
 | Tier | When it applies | What gets injected | Size |
 | --- | --- | --- | --- |
 | high | exact match, lexical candidate above `threshold`, or embedding cosine at or above `highThreshold` with `margin` | Full skill body inside `<auto_selected_skill name="..." id="..." path="...">` with the intro sentence | Up to `maxInjectChars` (default 9,500 chars) |
-| medium | embedding cosine at or above `mediumThreshold` with `mediumMargin` | Two-line `<suggested_skill ...>` hint with the file path, no body | About 2 lines |
+| medium | embedding cosine at or above `mediumThreshold` with `mediumMargin`, or at or above `highThreshold` when the top two scores are within `margin` | Two-line `<suggested_skill ...>` hint with the file path, no body | About 2 lines |
 | none | skipped, ambiguous, below threshold, already injected, or error | Nothing | 0 tokens |
 
 ## Local Ollama Embeddings
@@ -132,6 +132,7 @@ Then enable it in `config.json` (copy `config.example.json` first) or in the fil
 ```
 
 The rest of the `embedding` block keeps its defaults; see the [full configuration reference](#configuration).
+A local `config.json` is gitignored. Missing skill embeddings are filled in batches of 32 and cached on disk.
 
 **Fail-open and local.** When Ollama is offline, slow past `timeoutMs`, or returns a bad response, routing falls back to
 the lexical scorer if `embedding.fallbackToLexical` is true (the default) and returns no match if it is false. Failures
@@ -167,17 +168,15 @@ Flags: `--json` prints the raw report object, and `--mode lexical|ollama|all` se
 Each prompt runs in a fresh session with an isolated temporary state directory and `includeGlobal: false`.
 Metrics per mode: `precision`, `recall`, `falsePositiveRate`, and `avgLatencyMs`.
 
-Observed run with the default config and no Ollama server running (latency varies by machine):
+Observed run with the default config and Ollama running (`qwen3-embedding:0.6b`, latency varies by machine):
 
 ```text
 $ npm run eval
-lexical precision=1 recall=1 falsePositiveRate=0 avgLatencyMs=0.97
-ollama: skipped (unavailable)
+lexical precision=1 recall=1 falsePositiveRate=0 avgLatencyMs=0.95
+ollama precision=1 recall=1 falsePositiveRate=0 avgLatencyMs=6.96
 ```
 
-The lexical numbers need no tuning. With no Ollama server, the ollama mode prints `ollama: skipped (unavailable)`
-and the run still exits 0. With Ollama up and the model pulled, `--mode ollama` or the default `all` reports the
-same metrics for the embedding scorer.
+The lexical numbers need no tuning. When no Ollama server is running, the ollama mode prints `ollama: skipped (unavailable)` and the run still exits 0.
 
 ## Configuration
 
@@ -252,7 +251,7 @@ skills-auto/
 npm test
 ```
 
-`npm test` runs 104 `node:test` tests covering config, state, discovery, lexical, injection, embedding, routing, the OpenCode adapter, the setup CLI, and eval guards.
+`npm test` runs 107 `node:test` tests covering config, state, discovery, lexical, injection, embedding, routing, the OpenCode adapter, the setup CLI, and eval guards.
 
 ## License
 
