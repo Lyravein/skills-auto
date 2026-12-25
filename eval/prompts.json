@@ -1,0 +1,170 @@
+[
+  {
+    "id": "id-banner-1",
+    "lang": "id",
+    "prompt": "tolong bikin banner promosi untuk diskon akhir tahun",
+    "expected": "banner-design"
+  },
+  {
+    "id": "id-banner-2",
+    "lang": "id",
+    "prompt": "desain banner kegiatan sekolah ukuran A3",
+    "expected": "banner-design"
+  },
+  {
+    "id": "id-caveman-1",
+    "lang": "id",
+    "prompt": "jelaskan cara kerja internet pakai bahasa caveman",
+    "expected": "caveman"
+  },
+  {
+    "id": "id-caveman-2",
+    "lang": "id",
+    "prompt": "ngomong caveman dong soal resep nasi goreng",
+    "expected": "caveman"
+  },
+  {
+    "id": "id-review-1",
+    "lang": "id",
+    "prompt": "tolong review kode ini untuk cari bug dan masalah keamanan",
+    "expected": "code-review"
+  },
+  {
+    "id": "id-review-2",
+    "lang": "id",
+    "prompt": "periksa kode backend aku, ada potensi bug keamanan",
+    "expected": "code-review"
+  },
+  {
+    "id": "id-commit-1",
+    "lang": "id",
+    "prompt": "buatkan pesan commit untuk perubahan ini",
+    "expected": "commit-message"
+  },
+  {
+    "id": "id-commit-2",
+    "lang": "id",
+    "prompt": "tulis commit message yang rapi dari diff ini",
+    "expected": "commit-message"
+  },
+  {
+    "id": "id-refactor-1",
+    "lang": "id",
+    "prompt": "rapikan kode fungsi ini biar lebih mudah dibaca",
+    "expected": "refactor"
+  },
+  {
+    "id": "id-docs-1",
+    "lang": "id",
+    "prompt": "tulis dokumentasi api untuk endpoint login",
+    "expected": "docs-writer"
+  },
+  {
+    "id": "id-docs-2",
+    "lang": "id",
+    "prompt": "update readme proyek ini dengan contoh pemakaian",
+    "expected": "docs-writer"
+  },
+  {
+    "id": "en-banner-1",
+    "lang": "en",
+    "prompt": "design a promotional banner for a weekend sale",
+    "expected": "banner-design"
+  },
+  {
+    "id": "en-caveman-1",
+    "lang": "en",
+    "prompt": "answer this in caveman style please",
+    "expected": "caveman"
+  },
+  {
+    "id": "en-review-1",
+    "lang": "en",
+    "prompt": "review this pull request for bugs and security issues",
+    "expected": "code-review"
+  },
+  {
+    "id": "en-review-2",
+    "lang": "en",
+    "prompt": "code review my change before I merge",
+    "expected": "code-review"
+  },
+  {
+    "id": "en-commit-1",
+    "lang": "en",
+    "prompt": "write a conventional commit message for these changes",
+    "expected": "commit-message"
+  },
+  {
+    "id": "en-refactor-1",
+    "lang": "en",
+    "prompt": "refactor the payment module to extract helpers and remove duplication",
+    "expected": "refactor"
+  },
+  {
+    "id": "en-refactor-2",
+    "lang": "en",
+    "prompt": "restructure this class without changing its behavior and rename unclear variables",
+    "expected": "refactor"
+  },
+  {
+    "id": "en-docs-1",
+    "lang": "en",
+    "prompt": "write docs for the new configuration options",
+    "expected": "docs-writer"
+  },
+  {
+    "id": "en-docs-2",
+    "lang": "en",
+    "prompt": "update the README with setup steps and usage examples",
+    "expected": "docs-writer"
+  },
+  {
+    "id": "mixed-banner-1",
+    "lang": "mixed",
+    "prompt": "bikin banner instagram story buat promo minggu ini",
+    "expected": "banner-design"
+  },
+  {
+    "id": "mixed-caveman-1",
+    "lang": "mixed",
+    "prompt": "explain docker in bahasa caveman singkat",
+    "expected": "caveman"
+  },
+  {
+    "id": "mixed-commit-1",
+    "lang": "mixed",
+    "prompt": "generate commit message buat fix login bug",
+    "expected": "commit-message"
+  },
+  {
+    "id": "mixed-refactor-1",
+    "lang": "mixed",
+    "prompt": "tolong refactor kode ini, terlalu banyak duplikasi",
+    "expected": "refactor"
+  },
+  {
+    "id": "null-chitchat",
+    "lang": "null",
+    "prompt": "ok thanks",
+    "expected": null
+  },
+  {
+    "id": "null-unrelated",
+    "lang": "null",
+    "prompt": "explain how to set up a PostgreSQL connection pool with retries",
+    "expected": null
+  },
+  {
+    "id": "null-ack",
+    "lang": "null",
+    "prompt": "sip",
+    "expected": null
+  },
+  {
+    "id": "null-punctuation",
+    "lang": "null",
+    "prompt": "???",
+    "expected": null
+  }
+]
