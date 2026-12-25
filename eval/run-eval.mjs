@@ -111,7 +111,10 @@ async function evaluate({ prompts, workspace, stateDir, mode }) {
 }
 
 async function probeOllama(embedding = {}) {
-  const baseUrl = String(embedding.baseUrl || DEFAULT_CONFIG.embedding.baseUrl).replace(/\/+$/, "")
+  const rawBaseUrl = String(embedding.baseUrl || DEFAULT_CONFIG.embedding.baseUrl)
+  let end = rawBaseUrl.length
+  while (end > 0 && rawBaseUrl[end - 1] === "/") end -= 1
+  const baseUrl = rawBaseUrl.slice(0, end)
   const model = String(embedding.model || DEFAULT_CONFIG.embedding.model)
   const configured = Number.isFinite(embedding.timeoutMs) ? embedding.timeoutMs : 1000
   const timeoutMs = Math.min(Math.max(200, configured), 1000)

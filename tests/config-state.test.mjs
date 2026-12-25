@@ -24,7 +24,7 @@ function tempDir(prefix = "skills-auto-config-") {
 }
 
 function hash16(value) {
-  return crypto.createHash("sha1").update(String(value)).digest("hex").slice(0, 16)
+  return crypto.createHash("sha256").update(String(value)).digest("hex").slice(0, 16)
 }
 
 test("DEFAULT_CONFIG pins hardened defaults", () => {
@@ -121,7 +121,7 @@ test("state helpers derive session keys, paths, and prompt hashes", () => {
   assert.equal(sessionKey({ sessionId: "abc" }), "abc")
   assert.equal(sessionKey({ cwd: "/tmp/x" }), `cwd:${hash16(path.resolve("/tmp/x"))}`)
   assert.equal(stateFilePath("/tmp/state", "abc"), path.join("/tmp/state", `${hash16("abc")}.json`))
-  const expectedHash = crypto.createHash("sha1").update("hello").digest("hex")
+  const expectedHash = crypto.createHash("sha256").update("hello").digest("hex")
   assert.equal(promptHash("  hello  "), expectedHash)
 })
 

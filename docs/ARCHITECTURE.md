@@ -44,13 +44,13 @@ margin is always enforced; `llm.enabled` only adds the tie-breaker.
 
 ## State and cache locations
 
-- Session state: `<stateDir>/<sha1(sessionKey).slice(0, 16)>.json` with
+- Session state: `<stateDir>/<sha256(sessionKey).slice(0, 16)>.json` with
   `injected`, `lastPromptHash`, and `updatedAt`. `stateDir` resolves from the
   `--state-dir` flag, `SKILLS_AUTO_STATE_DIR`, config `stateDir`, then
   `os.tmpdir()/skills-auto`. State files older than `stateMaxAgeDays` (default
   7) are pruned on write.
 - Embedding vector cache:
-  `<cacheDir>/embeddings-<sha1(model).slice(0, 16)>.json` with `model`, `dim`,
+  `<cacheDir>/embeddings-<sha256(model).slice(0, 16)>.json` with `model`, `dim`,
   and `entries`. `cacheDir` resolves from `SKILLS_AUTO_CACHE_DIR`, config
   `embedding.cacheDir`, then `~/.cache/skills-auto`.
 - Config: `SKILLS_AUTO_CONFIG`, then `config.json` in the package root, then

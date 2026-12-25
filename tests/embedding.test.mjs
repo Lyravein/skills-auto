@@ -68,8 +68,8 @@ function removeDir(dir) {
   }
 }
 
-function sha1Hex(value) {
-  return crypto.createHash("sha1").update(value).digest("hex");
+function sha256Hex(value) {
+  return crypto.createHash("sha256").update(value).digest("hex");
 }
 
 function sendJson(res, status, body) {
@@ -148,7 +148,7 @@ test("cosine, skillContentHash and skillVectorText follow the contract", () => {
     skillVectorText(skill),
     "banner-design\nDesign banners for social media and print\nbikin banner",
   );
-  const expectedHash = sha1Hex(
+  const expectedHash = sha256Hex(
     "banner-design\nDesign banners for social media and print\nbikin banner",
   ).slice(0, 16);
   assert.equal(skillContentHash(skill), expectedHash);
@@ -191,7 +191,7 @@ test("caches skill vectors on disk and reuses them", async () => {
     assert.equal(running.requests[0].body.input.length, 1);
     assert.equal(running.requests[1].body.input.length, 2);
 
-    const expectedPath = path.join(cacheDir, `embeddings-${sha1Hex(MODEL).slice(0, 16)}.json`);
+    const expectedPath = path.join(cacheDir, `embeddings-${sha256Hex(MODEL).slice(0, 16)}.json`);
     assert.equal(first.cacheFile, expectedPath);
     assert.equal(fs.existsSync(expectedPath), true);
     const cached = JSON.parse(fs.readFileSync(expectedPath, "utf8"));
@@ -388,7 +388,7 @@ test("loadVectorCache and saveVectorCache round trip entries", () => {
 });
 
 test("cache directory honors SKILLS_AUTO_CACHE_DIR", () => {
-  const suffix = `embeddings-${sha1Hex(MODEL).slice(0, 16)}.json`;
+  const suffix = `embeddings-${sha256Hex(MODEL).slice(0, 16)}.json`;
   const withBoth = vectorCachePath({
     embedding: embeddingConfig({ cacheDir: "/tmp/cache-config" }),
     env: { SKILLS_AUTO_CACHE_DIR: "/tmp/cache-env" },
