@@ -18,6 +18,9 @@ stays under 300 lines.
 | `lib/embedding.mjs` | Ollama client, vector cache, cosine, tiering | `embedTexts`, `scoreEmbedding`, `loadVectorCache`, `saveVectorCache`, `cosine`, `classifySimilarity` |
 | `lib/llm.mjs` | Optional OpenAI-compatible tie-breaker | `llmRoute` |
 | `lib/setup.mjs` | One-command Ollama setup: probe, pull, embed smoke test, atomic config merge | `runSetup`, `resolveConfigPath`, `defaultRunPull` |
+| `lib/plugins.mjs` | Antigravity plugin state, mode classification, token estimates, audit report | `readEnabledPlugins`, `classifyPluginMode`, `estimatePlugin`, `scanPlugins`, `formatScanReport`, `disablePlugin` |
+| `lib/usage.mjs` | Usage tracking, Stop transcript processing, idle sweep | `resolveDataDir`, `usageFilePath`, `loadUsage`, `saveUsageAtomic`, `recordOnDemand`, `sweepIdlePlugins`, `processStopEvent` |
+| `lib/session-start.mjs` | Concise SessionStart alerts and optional idle auto-disable | `buildSessionStartMessage` |
 | `bin/skills-route.mjs` | Public facade: pipeline orchestration, CLI, re-exports | all public exports listed in the spec |
 | `adapters/opencode/skills-auto.js` | OpenCode plugin: attaches known skills, prepends hints and unknown skill blocks | default plugin object |
 | `adapters/antigravity-native/route.mjs` | Antigravity native hook shim over `routeFromStdin` | script entrypoint |
@@ -40,7 +43,41 @@ When embedding is enabled and the local Ollama call fails (refused connection,
 timeout, bad response, dimension mismatch), the pipeline falls back to the
 lexical scorer unless `embedding.fallbackToLexical` is false, in which case it
 returns no match. Failures never throw to the caller. The lexical ambiguity
-margin is always enforced; `llm.enabled` only adds the tie-breaker.
+margin is always enforced; `llm.enabled` only adds the tie-breaker. In the
+embedding medium tier, when `llm.enabled` is true and at least two candidates
+reach `embedding.mediumThreshold`, the LLM tie-breaker may pick among the top
+three before falling back to the top embedding match.
+
+## Plugin switcher (Antigravity)
+
+```text
+SessionStart (Antigravity)
+  -> resetSession
+  -> if switcher.enabled: buildSessionStartMessage
+       -> autoDisable idle: sweepIdlePlugins (spawnSync agy plugin disable, shell: false)
+       -> alerts: idle disable failed, forgotten on-demand, heavy active, stale active, mode drift
+       -> optional disabled plugin catalog when switcher.emitCatalog is true
+  -> write formatOutput("antigravity", { injection: message }) or "{}"
+
+PreInvocation (Antigravity)
+  -> route prompt against enabled and disabled plugin skills
+       -> enabled skill: normal injection
+       -> disabled direct-read skill: inject SKILL.md body at prompt time
+       -> disabled enable-subagent skill: emit <auto_switch_plugin> activation block
+            and call recordOnDemand in usage.json
+       -> write formatOutput("antigravity", ...)
+
+Stop (Antigravity)
+  -> processStopEvent reads new transcript bytes from the stored cursor
+       -> records real plugin tool usage into usage.json
+  -> always write "{}"
+
+skills-route scan / npm run scan
+  -> formatScanReport(scanPlugins(...)) prints the markdown audit table
+```
+
+All switcher behavior is opt-in through `switcher.enabled` or the Antigravity
+native hooks. OpenCode and Claude Code outputs stay unchanged.
 
 ## State and cache locations
 
@@ -53,6 +90,9 @@ margin is always enforced; `llm.enabled` only adds the tie-breaker.
   `<cacheDir>/embeddings-<sha256(model).slice(0, 16)>.json` with `model`, `dim`,
   and `entries`. `cacheDir` resolves from `SKILLS_AUTO_CACHE_DIR`, config
   `embedding.cacheDir`, then `~/.cache/skills-auto`.
+- Usage: `<dataDir>/usage.json` with `cursors`, `plugins`, and
+  `trackedOnDemand`. `dataDir` resolves from config `switcher.dataDir`, then
+  `SKILLS_AUTO_DATA_DIR`, then `~/.cache/skills-auto`.
 - Config: `SKILLS_AUTO_CONFIG`, then `config.json` in the package root, then
   built-in defaults. Invalid JSON falls back to defaults.
 - Setup: `skills-route setup` writes `embedding.enabled: true`,

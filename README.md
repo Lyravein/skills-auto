@@ -154,6 +154,48 @@ Options: `--cwd`, `--format`, `--stdin`, `--session`, `--state-dir`, `--max-char
 
 `setup` exits `0` on success (including dry runs), `1` on a failed setup step, and `2` on an unknown flag or missing value.
 
+## Plugin switcher (Antigravity)
+
+The optional plugin switcher keeps the Antigravity 20,000-token plugin budget under control. It reads plugin
+enabled state from `~/.gemini/config/config.json`, routes prompts against enabled and disabled plugin skills,
+tracks real usage from the `Stop` transcript, and emits concise `SessionStart` alerts.
+
+Enable it in `config.json`:
+
+```json
+{ "switcher": { "enabled": true } }
+```
+
+- `PreInvocation` routes as usual. Disabled direct-read skills inject `SKILL.md` at prompt time with zero
+  permanent context. Disabled enable-subagent skills emit an `<auto_switch_plugin>` block that tells the agent
+  to run `agy plugin enable <plugin> (BypassSandbox)` and delegate to a fresh `self` subagent. Each such emission
+  records the plugin in `trackedOnDemand`.
+- `Stop` reads new transcript bytes from a stored cursor and records plugin tool usage in `usage.json`. It always
+  writes `{}` and never disables anything on its own.
+- `SessionStart` resets session state, then (when `switcher.enabled` is true) emits alerts for idle-disabled
+  plugins, forgotten on-demand plugins, heavy or stale active plugins, and mode drift. With
+  `switcher.autoDisable: "idle"`, plugins tracked on demand and idle longer than `idleMinutes` are disabled
+  during the sweep. `switcher.emitCatalog: true` adds a disabled plugin catalog, off by default to save context.
+
+Inspect the plugin budget without a session:
+
+```bash
+skills-route scan
+npm run scan
+```
+
+`skills-route scan` prints a markdown audit table with enabled state, mode, token estimate, and skill count per
+plugin, plus a total. The `switch-use` and `switch-reset` skills in `adapters/antigravity-native/skills/` handle
+`/switch-use` and `/switch-reset` requests.
+
+Switcher keys: `switcher.enabled`, `switcher.autoDisable` (`manual` or `idle`), `switcher.idleMinutes`
+(default `30`), `switcher.thresholdTokens` (default `800`), `switcher.staleDays` (default `14`),
+`switcher.emitCatalog` (default `false`), `switcher.keep`, `switcher.ignore`, `switcher.overrides`, and
+`switcher.dataDir` (default `~/.cache/skills-auto`, override with `SKILLS_AUTO_DATA_DIR`).
+
+OpenCode and Claude Code are unaffected: the switcher is opt-in through `switcher.enabled` and the Antigravity
+native hooks only.
+
 ## Benchmark
 
 `npm run eval` runs 28 labeled prompts (11 Indonesian, 9 English, 4 mixed, 4 null) over 6 fixture skills, including one
@@ -184,7 +226,7 @@ Defaults live in `lib/config.mjs` and are mirrored in [`config.example.json`](./
 `config.json` in the package root, or point `SKILLS_AUTO_CONFIG` at any JSON file. Precedence is defaults, then the
 config file, then programmatic overrides; invalid JSON falls back to defaults.
 
-Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`, `SKILLS_AUTO_CORE`, `SKILLS_AUTO_DEBUG=1`.
+Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`, `SKILLS_AUTO_DATA_DIR`, `SKILLS_AUTO_CORE`, `SKILLS_AUTO_DEBUG=1`.
 
 <details>
 <summary>Full configuration reference</summary>
@@ -217,6 +259,16 @@ Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`
 | `embedding.keepAlive` | `"30m"` | Sent as `keep_alive` so the model stays warm |
 | `embedding.timeoutMs` | `2500` | Embed request timeout in milliseconds |
 | `embedding.fallbackToLexical` | `true` | Fall back to the lexical scorer when embedding fails; `false` returns no match |
+| `switcher.enabled` | `false` | Enable Antigravity plugin switcher routing, alerts, and tracking |
+| `switcher.autoDisable` | `"manual"` | `manual` reports idle on-demand plugins; `idle` disables them during the SessionStart sweep |
+| `switcher.idleMinutes` | `30` | Idle minutes before an on-demand plugin is flagged or auto-disabled |
+| `switcher.thresholdTokens` | `800` | Token estimate above which an active plugin triggers a heavy-active alert |
+| `switcher.staleDays` | `14` | Days without use before an active plugin triggers a stale-active alert |
+| `switcher.emitCatalog` | `false` | Append a disabled plugin catalog to SessionStart alerts |
+| `switcher.keep` | `["skills-auto"]` | Plugins never disabled or flagged |
+| `switcher.ignore` | `[]` | Plugins excluded from scan alerts and sweeps |
+| `switcher.overrides` | `{}` | Manual mode overrides (`direct-read` or `enable-subagent`) per plugin |
+| `switcher.dataDir` | `""` | Usage data directory; empty uses `SKILLS_AUTO_DATA_DIR` or `~/.cache/skills-auto` |
 
 </details>
 
@@ -236,8 +288,11 @@ skills-auto/
 │   ├── injection.mjs               # tiered injection and output formats
 │   ├── embedding.mjs               # Ollama client, vector cache, cosine, tiering
 │   ├── llm.mjs                     # optional OpenAI-compatible tie-breaker
-│   └── setup.mjs                   # one-command Ollama setup
-├── adapters/                       # opencode/skills-auto.js, antigravity-native/
+│   ├── setup.mjs                   # one-command Ollama setup
+│   ├── plugins.mjs                 # Antigravity plugin state, modes, token estimate, audit
+│   ├── usage.mjs                   # usage tracking, Stop transcript processing, idle sweep
+│   └── session-start.mjs           # SessionStart alerts and optional idle auto-disable
+├── adapters/                       # opencode/skills-auto.js, antigravity-native/ (hooks, switch-use, switch-reset)
 ├── eval/                           # labeled prompts, metric runner, fixtures
 ├── skills/auto-skill-router/       # fallback skill for clients without hooks
 ├── plugin.json, hooks.json         # Agent Plugins 1.1.0 manifest, portable hooks
@@ -251,7 +306,7 @@ skills-auto/
 npm test
 ```
 
-`npm test` runs 107 `node:test` tests covering config, state, discovery, lexical, injection, embedding, routing, the OpenCode adapter, the setup CLI, and eval guards.
+`npm test` runs 182 `node:test` tests covering config, state, discovery, lexical, injection, embedding, routing, the OpenCode adapter, the setup CLI, the plugin switcher, and eval guards.
 
 ## License
 

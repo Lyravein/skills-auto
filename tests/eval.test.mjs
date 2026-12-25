@@ -157,7 +157,77 @@ test("ARCHITECTURE.md lists every lib module", () => {
     "embedding.mjs",
     "llm.mjs",
     "setup.mjs",
+    "plugins.mjs",
+    "usage.mjs",
+    "session-start.mjs",
   ]) {
     assert.ok(content.includes(name), `ARCHITECTURE.md is missing ${name}`)
+  }
+})
+
+test("switcher lib modules stay under their line budgets", () => {
+  const budgets = { "plugins.mjs": 280, "usage.mjs": 220, "session-start.mjs": 180 }
+  for (const [name, budget] of Object.entries(budgets)) {
+    const lines = fs.readFileSync(path.join(ROOT, "lib", name), "utf8").split(/\r?\n/).length
+    assert.ok(lines < budget, `${name} has ${lines} lines, budget is < ${budget}`)
+  }
+})
+
+test("switcher modules never use shell true or sha1", () => {
+  const banned = ["shell: true", "shell:true", 'createHash("sha1")']
+  const offenders = []
+  for (const dir of ["lib", "bin"]) {
+    for (const file of walkFiles(path.join(ROOT, dir))) {
+      if (!file.endsWith(".mjs")) continue
+      const content = fs.readFileSync(file, "utf8")
+      for (const needle of banned) {
+        if (content.includes(needle)) offenders.push(`${path.relative(ROOT, file)}: ${needle}`)
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `banned patterns found: ${offenders.join(", ")}`)
+})
+
+test("antigravity hooks register SessionStart PreInvocation and Stop", () => {
+  const hooks = readJson(path.join(ROOT, "adapters", "antigravity-native", "hooks.json"))
+  const config = hooks["skills-auto"]
+  assert.equal(config.enabled, true)
+  for (const event of ["SessionStart", "PreInvocation", "Stop"]) {
+    const entries = config[event]
+    assert.ok(Array.isArray(entries) && entries.length >= 1, `missing hook ${event}`)
+    const entry = entries.find(
+      (item) => item.type === "command" && item.command === "node ./route.mjs",
+    )
+    assert.ok(entry, `${event} must call node ./route.mjs`)
+    assert.equal(entry.timeout, 10)
+  }
+})
+
+test("antigravity switch skills exist with valid frontmatter", () => {
+  const skillsDir = path.join(ROOT, "adapters", "antigravity-native", "skills")
+  const use = parseFrontmatter(fs.readFileSync(path.join(skillsDir, "switch-use", "SKILL.md"), "utf8"))
+  const reset = parseFrontmatter(
+    fs.readFileSync(path.join(skillsDir, "switch-reset", "SKILL.md"), "utf8"),
+  )
+  assert.equal(use.data.name, "switch-use")
+  assert.equal(reset.data.name, "switch-reset")
+  assert.ok(use.body.includes("agy plugin enable"), "switch-use must document agy plugin enable")
+  assert.ok(use.body.includes("BypassSandbox"), "switch-use must mention BypassSandbox")
+  assert.ok(reset.body.includes("agy plugin disable"), "switch-reset must document agy plugin disable")
+  assert.ok(reset.body.includes("trackedOnDemand"), "switch-reset must mention trackedOnDemand")
+  assert.ok(reset.body.includes("keep"), "switch-reset must mention keep")
+})
+
+test("README documents switcher keys and scan", () => {
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8")
+  for (const needle of [
+    "switcher.enabled",
+    "autoDisable",
+    "idleMinutes",
+    "emitCatalog",
+    "skills-route scan",
+    "npm run scan",
+  ]) {
+    assert.ok(readme.includes(needle), `README.md is missing ${needle}`)
   }
 })

@@ -269,6 +269,38 @@ test("scanPlugins merges enabled state and overrides sorted by name", () => {
   }
 })
 
+test("scanPlugins follows symlinked plugin directories", () => {
+  const home = tempDir()
+  const linked = makePlugin(["skills/demo/SKILL.md"])
+  try {
+    const pluginsRoot = path.join(home, ".gemini", "config", "plugins")
+    fs.mkdirSync(pluginsRoot, { recursive: true })
+    fs.symlinkSync(linked, path.join(pluginsRoot, "skills-auto"), "dir")
+    const scan = scanPlugins({ home })
+    assert.equal(scan.ok, true)
+    assert.deepEqual(scan.plugins.map((plugin) => plugin.name), ["skills-auto"])
+    assert.equal(scan.plugins[0].autoMode, "direct-read")
+    assert.deepEqual(scan.plugins[0].skillIds, ["demo"])
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+    fs.rmSync(linked, { recursive: true, force: true })
+  }
+})
+
+test("estimatePlugin follows symlinked skill dirs and survives symlink cycles", () => {
+  const dir = makePlugin(["skills/alpha/SKILL.md"])
+  const external = makePlugin(["SKILL.md"])
+  try {
+    fs.symlinkSync(external, path.join(dir, "skills", "linked"), "dir")
+    fs.symlinkSync(path.join(dir, "skills"), path.join(dir, "skills", "loop"), "dir")
+    const est = estimatePlugin({ pluginDir: dir, name: "cycle" })
+    assert.deepEqual(est.skillIds, ["alpha", "linked"])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(external, { recursive: true, force: true })
+  }
+})
+
 test("formatScanReport renders markdown table with totals", () => {
   const scan = {
     ok: true,

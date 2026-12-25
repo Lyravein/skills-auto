@@ -14,7 +14,8 @@
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "eval": "node eval/run-eval.mjs",
-    "setup": "node bin/skills-route.mjs setup"
+    "setup": "node bin/skills-route.mjs setup",
+    "scan": "node bin/skills-route.mjs scan"
   },
   "engines": {
     "node": ">=20"

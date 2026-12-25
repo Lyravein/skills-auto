@@ -18,6 +18,9 @@ import { buildInjection, formatOutput } from "../lib/injection.mjs"
 import { scoreEmbedding } from "../lib/embedding.mjs"
 import { llmRoute } from "../lib/llm.mjs"
 import { runSetup } from "../lib/setup.mjs"
+import { formatScanReport, scanPlugins } from "../lib/plugins.mjs"
+import { processStopEvent, recordOnDemand, resolveDataDir } from "../lib/usage.mjs"
+import { buildSessionStartMessage } from "../lib/session-start.mjs"
 
 export { DEFAULT_CONFIG, loadConfig } from "../lib/config.mjs"
 export { resetSession } from "../lib/state.mjs"
@@ -25,6 +28,24 @@ export { discoverSkills, parseFrontmatter, parseSkillFile } from "../lib/discove
 export { buildIndex, scoreSkills, tokenize, stem } from "../lib/lexical.mjs"
 export { buildInjection, formatOutput } from "../lib/injection.mjs"
 export { runSetup } from "../lib/setup.mjs"
+export {
+  readEnabledPlugins,
+  classifyPluginMode,
+  estimatePlugin,
+  scanPlugins,
+  formatScanReport,
+  disablePlugin,
+} from "../lib/plugins.mjs"
+export {
+  resolveDataDir,
+  usageFilePath,
+  loadUsage,
+  saveUsageAtomic,
+  recordOnDemand,
+  sweepIdlePlugins,
+  processStopEvent,
+} from "../lib/usage.mjs"
+export { buildSessionStartMessage } from "../lib/session-start.mjs"
 
 export async function route({
   prompt = "",
@@ -90,6 +111,14 @@ export async function route({
   const emit = (picked, layer, confidence, scores) => {
     const injection = buildInjection(picked, { maxChars: budget, confidence })
     if (!injection) return done(layer, "none", [], "", scores)
+    for (const skill of picked) {
+      if (skill.plugin?.enabled !== false || skill.plugin?.mode !== "enable-subagent") continue
+      try {
+        recordOnDemand(resolveDataDir({ config: cfg, home }), skill.plugin.name)
+      } catch {
+        // On-demand tracking is best effort and never blocks injection.
+      }
+    }
     const now = Date.now()
     for (const skill of picked) state.injected[skill.id] = now
     state.lastPromptHash = hash
@@ -123,6 +152,22 @@ export async function route({
         if (Number.isFinite(floor) && entry.score < floor) continue
         if (state.injected[entry.skill.id]) continue
         picked.push(entry.skill)
+      }
+      // Close-margin medium tier: ask the optional LLM tie-breaker before
+      // falling back to the embedding pick.
+      if (confidence === "medium" && cfg.llm?.enabled) {
+        const mediumFloor = Number.isFinite(embedding.mediumThreshold)
+          ? embedding.mediumThreshold
+          : DEFAULT_CONFIG.embedding.mediumThreshold
+        const mediumCandidates = ranked
+          .filter((entry) => entry.score >= mediumFloor)
+          .slice(0, 3)
+        if (mediumCandidates.length >= 2) {
+          const choice = await llmRoute({ prompt: promptText, candidates: mediumCandidates, llm: cfg.llm })
+          if (choice?.skill && !state.injected[choice.skill.id]) {
+            return emit([choice.skill], "embedding", "medium", ranked)
+          }
+        }
       }
       return emit(picked, "embedding", confidence, ranked)
     }
@@ -209,15 +254,38 @@ export async function routeFromStdin({
     input = {}
   }
 
+  const config = loadConfig()
   const eventName = String(input.hook_event_name ?? input.hookEventName ?? "")
   if (eventName === "SessionStart") {
     resetSession({
       sessionId: pickInputField(input, sessionFields),
       cwd: inputCwd(input),
       home,
-      config: loadConfig(),
+      config,
     })
-    process.stdout.write(format === "antigravity" ? "{}" : "")
+    if (format !== "antigravity") {
+      process.stdout.write("")
+      return
+    }
+    let message = ""
+    if (config.switcher?.enabled) {
+      try {
+        message = buildSessionStartMessage({ home, config, cwd: inputCwd(input) })
+      } catch {
+        message = ""
+      }
+    }
+    process.stdout.write(message ? formatOutput("antigravity", { injection: message }) : "{}")
+    return
+  }
+
+  if (eventName === "Stop") {
+    try {
+      processStopEvent({ input, dataDir: resolveDataDir({ config, home }), config, home })
+    } catch {
+      // Stop tracking fails open; the hook still acknowledges.
+    }
+    process.stdout.write("{}")
     return
   }
 
@@ -227,6 +295,7 @@ export async function routeFromStdin({
     sessionId: pickInputField(input, sessionFields),
     format,
     home,
+    config,
     debug: process.env.SKILLS_AUTO_DEBUG === "1",
   })
   if (result.output) process.stdout.write(result.output)
@@ -322,6 +391,24 @@ async function main() {
       dryRun: Boolean(argv["dry-run"]),
     })
     process.exitCode = result.exitCode
+    return
+  }
+
+  if (command === "scan") {
+    const allowed = []
+    for (const key of Object.keys(argv)) {
+      if (key === "_") continue
+      if (!allowed.includes(key)) {
+        process.stderr.write(`skills-route: unknown option "--${key}" for scan\n`)
+        process.exitCode = 2
+        return
+      }
+    }
+    const config = loadConfig()
+    const scan = scanPlugins({ switcher: config.switcher })
+    process.stdout.write(
+      `${formatScanReport(scan, { thresholdTokens: config.switcher.thresholdTokens })}\n`,
+    )
     return
   }
 

@@ -4,10 +4,11 @@ import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
 import * as core from "../bin/skills-route.mjs"
+import { sessionKey, stateFilePath } from "../lib/state.mjs"
 
 const BIN_PATH = fileURLToPath(new URL("../bin/skills-route.mjs", import.meta.url))
 
@@ -754,4 +755,404 @@ test("state pruning runs on write", async () => {
   } finally {
     cleanup(root)
   }
+})
+
+function writeFileTree(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, content)
+}
+
+function makeSwitcherFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "skills-auto-switcher-"))
+  const home = path.join(root, "home")
+  const dataDir = path.join(root, "data")
+  const stateDir = path.join(root, "state")
+  const configPath = path.join(root, "config.json")
+  writeFileTree(
+    configPath,
+    JSON.stringify({
+      stateDir,
+      llm: { enabled: false },
+      embedding: { enabled: false },
+      switcher: { enabled: true, dataDir },
+    }),
+  )
+  return { root, home, dataDir, stateDir, configPath }
+}
+
+async function captureRouteStdin(input, { format = "antigravity", home }) {
+  const chunks = []
+  const origWrite = process.stdout.write.bind(process.stdout)
+  const origRead = fs.readFileSync
+  fs.readFileSync = (fd, ...rest) => (fd === 0 ? JSON.stringify(input) : origRead(fd, ...rest))
+  process.stdout.write = (chunk) => {
+    chunks.push(String(chunk))
+    return true
+  }
+  try {
+    await core.routeFromStdin({ format, home })
+  } finally {
+    process.stdout.write = origWrite
+    fs.readFileSync = origRead
+  }
+  return chunks.join("")
+}
+
+test("embedding medium close margin uses LLM tie-breaker", async () => {
+  const { root } = makeFixture()
+  let running = null
+  const prevKey = process.env.SKILLS_AUTO_TEST_UNSET_KEY
+  delete process.env.SKILLS_AUTO_TEST_UNSET_KEY
+  try {
+    const promptVector = [0.6, 0.55, Math.sqrt(1 - 0.6 * 0.6 - 0.55 * 0.55), 0]
+    const embed = embedHandlerFor(promptVector)
+    running = await startServer((body, req, res) => {
+      if (req.url === "/api/embed") {
+        embed(body, req, res)
+        return
+      }
+      sendJson(res, 200, {
+        choices: [{ message: { content: JSON.stringify({ skill: "banner-copy" }) } }],
+      })
+    })
+    const config = routingConfig(root, {
+      embedding: {
+        enabled: true,
+        baseUrl: running.url,
+        cacheDir: path.join(root, "cache"),
+        highThreshold: 0.9,
+        mediumThreshold: 0.5,
+        margin: 0.06,
+        mediumMargin: 0.03,
+      },
+      llm: {
+        enabled: true,
+        baseUrl: running.url,
+        model: "mock",
+        apiKeyEnv: "SKILLS_AUTO_TEST_UNSET_KEY",
+      },
+    })
+    const result = await core.route({
+      prompt: "design promo material for the launch",
+      cwd: root,
+      sessionId: "emb-llm-1",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "embedding")
+    assert.equal(result.confidence, "medium")
+    assert.equal(result.skill?.id, "banner-copy")
+    const llmRequests = running.requests.filter((entry) => entry.url === "/chat/completions")
+    assert.equal(llmRequests.length, 1)
+  } finally {
+    if (prevKey !== undefined) process.env.SKILLS_AUTO_TEST_UNSET_KEY = prevKey
+    await closeServer(running?.server)
+    cleanup(root)
+  }
+})
+
+test("embedding medium falls back to top when LLM declines", async () => {
+  const { root } = makeFixture()
+  let running = null
+  const prevKey = process.env.SKILLS_AUTO_TEST_UNSET_KEY
+  delete process.env.SKILLS_AUTO_TEST_UNSET_KEY
+  try {
+    const promptVector = [0.6, 0.55, Math.sqrt(1 - 0.6 * 0.6 - 0.55 * 0.55), 0]
+    const embed = embedHandlerFor(promptVector)
+    running = await startServer((body, req, res) => {
+      if (req.url === "/api/embed") {
+        embed(body, req, res)
+        return
+      }
+      sendJson(res, 200, {
+        choices: [{ message: { content: JSON.stringify({ skill: null }) } }],
+      })
+    })
+    const embedding = {
+      enabled: true,
+      baseUrl: running.url,
+      cacheDir: path.join(root, "cache"),
+      highThreshold: 0.9,
+      mediumThreshold: 0.5,
+      margin: 0.06,
+      mediumMargin: 0.03,
+    }
+    const llmConfig = routingConfig(root, {
+      embedding,
+      llm: {
+        enabled: true,
+        baseUrl: running.url,
+        model: "mock",
+        apiKeyEnv: "SKILLS_AUTO_TEST_UNSET_KEY",
+      },
+    })
+    const declined = await core.route({
+      prompt: "design promo material for the launch",
+      cwd: root,
+      sessionId: "emb-llm-2",
+      format: "json",
+      config: llmConfig,
+      includeGlobal: false,
+    })
+    assert.equal(declined.layer, "embedding")
+    assert.equal(declined.confidence, "medium")
+    assert.equal(declined.skill?.id, "banner-design")
+    assert.equal(
+      running.requests.filter((entry) => entry.url === "/chat/completions").length,
+      1,
+    )
+
+    const offConfig = routingConfig(root, {
+      embedding,
+      stateDir: path.join(root, "state-off"),
+      llm: { enabled: false },
+    })
+    const off = await core.route({
+      prompt: "design promo material for the launch",
+      cwd: root,
+      sessionId: "emb-llm-3",
+      format: "json",
+      config: offConfig,
+      includeGlobal: false,
+    })
+    assert.equal(off.layer, "embedding")
+    assert.equal(off.confidence, "medium")
+    assert.equal(off.skill?.id, "banner-design")
+    assert.equal(
+      running.requests.filter((entry) => entry.url === "/chat/completions").length,
+      1,
+    )
+  } finally {
+    if (prevKey !== undefined) process.env.SKILLS_AUTO_TEST_UNSET_KEY = prevKey
+    await closeServer(running?.server)
+    cleanup(root)
+  }
+})
+
+test("disabled enable-subagent emission records trackedOnDemand", async () => {
+  const { root } = makeFixture()
+  const home = path.join(root, "home")
+  const plugins = path.join(home, ".gemini", "config", "plugins")
+  const dataDir = path.join(root, "data")
+  try {
+    writeFileTree(
+      path.join(home, ".gemini", "config", "config.json"),
+      JSON.stringify({ plugins: { alpha: { enabled: false }, beta: { enabled: false } } }),
+    )
+    writeFileTree(
+      path.join(plugins, "alpha", "skills", "alpha-skill", "SKILL.md"),
+      "---\nname: alpha-skill\ndescription: Alpha plugin skill for alpha workloads.\n---\n\nAlpha body.\n",
+    )
+    writeFileTree(path.join(plugins, "alpha", "mcp.json"), "{}")
+    writeFileTree(
+      path.join(plugins, "beta", "skills", "beta-skill", "SKILL.md"),
+      "---\nname: beta-skill\ndescription: Beta plugin skill for beta workloads.\n---\n\nBeta body.\n",
+    )
+    const config = routingConfig(root, { switcher: { enabled: true, dataDir } })
+    const alphaResult = await core.route({
+      prompt: "pakai /alpha-skill",
+      cwd: root,
+      home,
+      sessionId: "tracked-alpha",
+      config,
+      includeGlobal: true,
+    })
+    assert.ok(alphaResult.injection.includes("<auto_switch_plugin"), alphaResult.injection)
+    const usage = JSON.parse(fs.readFileSync(path.join(dataDir, "usage.json"), "utf8"))
+    assert.ok(usage.trackedOnDemand.alpha, "alpha should be tracked on demand")
+    assert.equal(typeof usage.trackedOnDemand.alpha.firstSeen, "number")
+    assert.equal(typeof usage.trackedOnDemand.alpha.lastUsed, "number")
+
+    const betaResult = await core.route({
+      prompt: "pakai /beta-skill",
+      cwd: root,
+      home,
+      sessionId: "tracked-beta",
+      config,
+      includeGlobal: true,
+    })
+    assert.ok(betaResult.injection.includes("<auto_selected_skill"), betaResult.injection)
+    const usageAfter = JSON.parse(fs.readFileSync(path.join(dataDir, "usage.json"), "utf8"))
+    assert.equal(usageAfter.trackedOnDemand.beta, undefined)
+  } finally {
+    cleanup(root)
+  }
+})
+
+test("routeFromStdin SessionStart emits switcher alert on antigravity", async () => {
+  const f = makeSwitcherFixture()
+  const prevConfig = process.env.SKILLS_AUTO_CONFIG
+  const prevStateDir = process.env.SKILLS_AUTO_STATE_DIR
+  process.env.SKILLS_AUTO_CONFIG = f.configPath
+  delete process.env.SKILLS_AUTO_STATE_DIR
+  try {
+    writeFileTree(
+      path.join(f.home, ".gemini", "config", "config.json"),
+      JSON.stringify({ plugins: { alpha: { enabled: true } } }),
+    )
+    writeFileTree(
+      path.join(f.home, ".gemini", "config", "plugins", "alpha", "skills", "alpha-skill", "SKILL.md"),
+      "---\nname: alpha-skill\ndescription: Alpha plugin skill for alpha workloads.\n---\n\nAlpha body.\n",
+    )
+    const now = Date.now()
+    writeFileTree(
+      path.join(f.dataDir, "usage.json"),
+      JSON.stringify({
+        version: 1,
+        cursors: {},
+        plugins: { alpha: { firstSeen: now - 3600000, lastUsed: now - 40 * 60000, uses: 1 } },
+        trackedOnDemand: { alpha: { firstSeen: now - 3600000, lastUsed: now - 40 * 60000 } },
+      }),
+    )
+    const staleState = stateFilePath(f.stateDir, sessionKey({ sessionId: "", cwd: f.root }))
+    writeFileTree(staleState, JSON.stringify({ injected: {} }))
+
+    const out = await captureRouteStdin(
+      { hook_event_name: "SessionStart", workspacePaths: [f.root] },
+      { format: "antigravity", home: f.home },
+    )
+    const parsed = JSON.parse(out)
+    const message = parsed.injectSteps[0].systemMessage.systemMessage
+    assert.ok(message.includes("[forgotten-on-demand]"), message)
+    assert.ok(message.includes("/switch-reset"), message)
+    assert.equal(fs.existsSync(staleState), false)
+  } finally {
+    if (prevConfig === undefined) delete process.env.SKILLS_AUTO_CONFIG
+    else process.env.SKILLS_AUTO_CONFIG = prevConfig
+    if (prevStateDir === undefined) delete process.env.SKILLS_AUTO_STATE_DIR
+    else process.env.SKILLS_AUTO_STATE_DIR = prevStateDir
+    cleanup(f.root)
+  }
+})
+
+test("routeFromStdin SessionStart stays silent when clean", async () => {
+  const f = makeSwitcherFixture()
+  const prevConfig = process.env.SKILLS_AUTO_CONFIG
+  process.env.SKILLS_AUTO_CONFIG = f.configPath
+  try {
+    const out = await captureRouteStdin(
+      { hook_event_name: "SessionStart", workspacePaths: [f.root] },
+      { format: "antigravity", home: f.home },
+    )
+    assert.equal(out, "{}")
+  } finally {
+    if (prevConfig === undefined) delete process.env.SKILLS_AUTO_CONFIG
+    else process.env.SKILLS_AUTO_CONFIG = prevConfig
+    cleanup(f.root)
+  }
+})
+
+test("routeFromStdin Stop writes empty object and updates cursor", async () => {
+  const f = makeSwitcherFixture()
+  const prevConfig = process.env.SKILLS_AUTO_CONFIG
+  process.env.SKILLS_AUTO_CONFIG = f.configPath
+  try {
+    const transcript = path.join(f.home, ".gemini", "antigravity", "conversations", "c.jsonl")
+    const line = '{"type":"tool_call","name":"read_file","input":{"path":"/plugins/alpha/SKILL.md"}}\n'
+    writeFileTree(transcript, line)
+    const out = await captureRouteStdin(
+      {
+        hook_event_name: "Stop",
+        transcriptPath: transcript,
+        session_id: "s1",
+        workspacePaths: [f.root],
+      },
+      { format: "antigravity", home: f.home },
+    )
+    assert.equal(out, "{}")
+    const usage = JSON.parse(fs.readFileSync(path.join(f.dataDir, "usage.json"), "utf8"))
+    const cursors = Object.values(usage.cursors)
+    assert.equal(cursors.length, 1)
+    assert.equal(cursors[0].offset, Buffer.byteLength(line))
+    assert.equal(typeof usage.plugins.alpha.lastUsed, "number")
+  } finally {
+    if (prevConfig === undefined) delete process.env.SKILLS_AUTO_CONFIG
+    else process.env.SKILLS_AUTO_CONFIG = prevConfig
+    cleanup(f.root)
+  }
+})
+
+test("routeFromStdin Stop rejects transcript traversal", async () => {
+  const f = makeSwitcherFixture()
+  const prevConfig = process.env.SKILLS_AUTO_CONFIG
+  process.env.SKILLS_AUTO_CONFIG = f.configPath
+  try {
+    const out = await captureRouteStdin(
+      {
+        hook_event_name: "Stop",
+        transcriptPath: "../../etc/passwd",
+        session_id: "s2",
+        workspacePaths: [f.root],
+      },
+      { format: "antigravity", home: f.home },
+    )
+    assert.equal(out, "{}")
+    assert.equal(fs.existsSync(path.join(f.dataDir, "usage.json")), false)
+  } finally {
+    if (prevConfig === undefined) delete process.env.SKILLS_AUTO_CONFIG
+    else process.env.SKILLS_AUTO_CONFIG = prevConfig
+    cleanup(f.root)
+  }
+})
+
+test("routeFromStdin Stop fails open on corrupt usage", async () => {
+  const f = makeSwitcherFixture()
+  const prevConfig = process.env.SKILLS_AUTO_CONFIG
+  process.env.SKILLS_AUTO_CONFIG = f.configPath
+  try {
+    const transcript = path.join(f.home, ".gemini", "antigravity", "conversations", "d.jsonl")
+    const line = '{"type":"tool_call","name":"read_file","input":{"path":"/plugins/alpha/SKILL.md"}}\n'
+    writeFileTree(transcript, line)
+    writeFileTree(path.join(f.dataDir, "usage.json"), "{not json")
+    const out = await captureRouteStdin(
+      {
+        hook_event_name: "Stop",
+        transcriptPath: transcript,
+        session_id: "s3",
+        workspacePaths: [f.root],
+      },
+      { format: "antigravity", home: f.home },
+    )
+    assert.equal(out, "{}")
+  } finally {
+    if (prevConfig === undefined) delete process.env.SKILLS_AUTO_CONFIG
+    else process.env.SKILLS_AUTO_CONFIG = prevConfig
+    cleanup(f.root)
+  }
+})
+
+test("scan CLI prints markdown audit report", () => {
+  const f = makeSwitcherFixture()
+  try {
+    writeFileTree(
+      path.join(f.home, ".gemini", "config", "config.json"),
+      JSON.stringify({ plugins: { alpha: { enabled: true } } }),
+    )
+    writeFileTree(
+      path.join(f.home, ".gemini", "config", "plugins", "alpha", "skills", "alpha-skill", "SKILL.md"),
+      "---\nname: alpha-skill\ndescription: Alpha plugin skill for alpha workloads.\n---\n\nAlpha body.\n",
+    )
+    writeFileTree(f.configPath, JSON.stringify({ switcher: { thresholdTokens: 800 } }))
+    const env = { ...process.env, HOME: f.home, SKILLS_AUTO_CONFIG: f.configPath }
+    delete env.SKILLS_AUTO_DATA_DIR
+    const stdout = execFileSync(process.execPath, [BIN_PATH, "scan"], { env, encoding: "utf8" })
+    assert.ok(stdout.includes("| Plugin | Enabled | Mode | Tokens | Skills |"), stdout)
+    assert.ok(stdout.includes("| Total |"), stdout)
+    assert.ok(stdout.includes("| alpha | yes | direct-read |"), stdout)
+
+    const unknown = spawnSync(process.execPath, [BIN_PATH, "scan", "--nope"], { env, encoding: "utf8" })
+    assert.equal(unknown.status, 2)
+    assert.ok(
+      unknown.stderr.includes('skills-route: unknown option "--nope" for scan'),
+      unknown.stderr,
+    )
+  } finally {
+    cleanup(f.root)
+  }
+})
+
+test("package.json includes scan script", () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+  assert.equal(pkg.scripts.scan, "node bin/skills-route.mjs scan")
 })

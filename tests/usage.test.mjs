@@ -71,6 +71,18 @@ test("resolveDataDir precedence expands home", () => {
   )
 })
 
+test("resolveDataDir prefers explicit home over env.HOME", () => {
+  const config = { switcher: { dataDir: "" } }
+  assert.equal(
+    resolveDataDir({ config, env: { HOME: "/env-home" }, home: "/explicit-home" }),
+    "/explicit-home/.cache/skills-auto",
+  )
+  assert.equal(
+    resolveDataDir({ config, env: { HOME: "/env-home" } }),
+    "/env-home/.cache/skills-auto",
+  )
+})
+
 test("loadUsage returns defaults for missing or corrupt usage.json", () => {
   const dir = tempDir()
   try {
