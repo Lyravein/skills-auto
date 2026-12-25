@@ -1,213 +1,194 @@
+<div align="center">
+
 # skills-auto
 
-Prompt-driven skill router for OpenCode, Claude Code, and Antigravity.
+Automatic skill router for OpenCode, Claude Code, and Antigravity. It injects relevant
+`SKILL.md` instructions before the model answers, and adds zero tokens otherwise.
 
-When a prompt matches one of your installed skills, skills-auto injects that
-skill's `SKILL.md` instructions into the turn before the model answers. When
-nothing matches, it adds zero tokens. The default mode runs entirely offline
-with a deterministic lexical scorer: no model download, no API key, no network
-call, and zero npm dependencies. Semantic matching with a local Ollama
-embedding model is opt-in.
+![Node >= 20](https://img.shields.io/badge/node-%3E%3D20-43853d?style=flat-square)
+![Zero dependencies](https://img.shields.io/badge/dependencies-0-blue?style=flat-square)
+![MIT license](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 
-One small Node.js core (`bin/skills-route.mjs`) does the work. Each agent
-carries a thin hook or plugin adapter that calls the same core.
+[Quick Start](#quick-start) · [How It Works](#how-it-works) · [Local Embeddings](#local-ollama-embeddings) · [Benchmark](#benchmark) · [Architecture](./docs/ARCHITECTURE.md)
 
-## How routing works
+</div>
 
-The router runs three layers before injection:
+## Example
 
-1. **Layer 0: skip.** Empty prompts, a repeat of the last injected prompt in
-   the session, and short chitchat prompts such as "ok thanks" return no match
-   at zero cost and never reach a scorer.
-2. **Layer 1: exact match.** A skill id, skill name, or declared trigger phrase
-   appearing as a whole word sequence selects that skill with high confidence,
-   bypassing score thresholds. Single-word ids and names (e.g. `/caveman`)
-   require a leading slash prefix, while hyphenated ids and multi-word trigger
-   phrases match as whole word sequences.
-3. **Layer 2: primary scorer.** The hardened lexical scorer (default) or the
-   opt-in local Ollama embedding scorer ranks all discovered skills. The winner
-   is checked against session state first, so a skill injected earlier in the
-   session returns no match instead of leaking the runner-up. Ambiguous
-   candidates are dropped unless an optional LLM tie-breaker is enabled.
-
-On top of the layers:
-
-- **Tiered injection.** Confidence decides how much text is added.
-- **Dedupe per session.** A skill injected once per session is not injected
-  again. `SessionStart` resets the session state.
-- **Limits.** `maxInjectChars` defaults to `9500`, under Claude Code's
-  10,000-character `additionalContext` cap. Oversized skills are truncated with
-  a pointer to the full file, and every block keeps a valid closing tag.
-- **Opt-out.** Skills with `disable-model-invocation: true` (or OpenCode
-  metadata `opencode/autoinvoke: false`) are skipped. `disabledSkills` skips by
-  id (`auto-skill-router` by default).
-- **Discovery.** Scans project and global skill roots, follows symlinked skill
-  folders with a cycle guard, finds flat `skills/<name>.md` files, and reads
-  active Antigravity plugin skills. See `docs/ARCHITECTURE.md` for the full
-  module map.
-
-### Tiered injection
-
-| Tier | When it applies | What gets injected | Size |
-| --- | --- | --- | --- |
-| high | exact match, lexical candidate above threshold, or embedding cosine at or above `highThreshold` with margin | Full skill body inside `<auto_selected_skill name="..." id="..." path="...">` with the intro sentence | Up to `maxInjectChars` (default 9,500 chars) |
-| medium | embedding cosine at or above `mediumThreshold` with `mediumMargin` | Two-line `<suggested_skill ...>` hint with the file path and no body | About 2 lines |
-| none | skipped, ambiguous, below threshold, already injected, or error | Nothing | 0 tokens |
-
-## Default mode: lexical (zero config)
-
-Cloning the repo and linking it into an agent is enough. Nothing else to
-install.
-
-- Skill folders are parsed into a TF-IDF index over name (weight 4), triggers
-  (weight 3), and description (weight 1).
-- Tokens use one canonical stem, so a word is never counted twice.
-- Name and trigger phrase bonuses require whole word boundaries.
-- A skill needs at least `minLexicalMatches` (default 2) distinct matched units
-  to score above zero, which stops a single accidental shared word from
-  injecting 9,500 characters of unrelated instructions.
-- The top candidate must pass `threshold` (default 2.2). If the second
-  candidate is within `margin` (default 1.3) of the top score, the prompt is
-  treated as ambiguous.
-
-No network, model call, API key, or config file is involved.
-
-## Opt-in mode: local Ollama embeddings
-
-Embedding mode matches prompts by meaning, including Indonesian to English
-cross-lingual requests. It talks to a local Ollama server over
-`POST /api/embed` and caches skill vectors on disk.
-
-Prerequisite: a running Ollama instance, installed separately.
-
-Fast path: one command probes Ollama, pulls the embedding model only when it
-is missing, verifies `POST /api/embed`, and merges `embedding.enabled: true`
-into `config.json` without dropping any other keys:
-
-```bash
-npm run setup
+```console
+$ node bin/skills-route.mjs route --prompt "bikin banner promosi untuk diskon akhir tahun"
+<auto_selected_skill name="banner-design" id="banner-design" path=".../banner-design/SKILL.md">
+... intro sentence and the full SKILL.md body ...
+</auto_selected_skill>
+$ node bin/skills-route.mjs route --prompt "/caveman"
+<auto_selected_skill name="caveman" id="caveman" path=".../caveman/SKILL.md">
+... intro sentence and the full SKILL.md body ...
+</auto_selected_skill>
+$ node bin/skills-route.mjs route --prompt "ok thanks"
 ```
 
-Flags: `--model NAME`, `--base-url URL`, `--config PATH`, `--skip-pull`, and
-`--dry-run` (plans every step and writes nothing). Exit codes: `0` success,
-`1` a setup step failed (probe, model, pull, embed, or config), `2` an unknown
-flag or a missing flag value.
+The first prompt clears the lexical threshold. `/caveman` needs the leading slash because single-word ids
+match exactly only with one. The last prompt is chitchat: Layer 0 skips it, so stdout is empty, 0 tokens.
 
-Manual path, if you prefer to run the steps yourself:
+## Why
 
-```bash
-ollama pull qwen3-embedding:0.6b
-```
+- **Offline lexical default, zero npm dependencies.** No model download, API key, or network call.
+- **Strict false-positive controls.** One canonical stem per token, whole-word boundaries for name and triggers, `minLexicalMatches=2`, and an enforced `margin=1.3` against the runner-up.
+- **Winner-first per-session dedupe.** An already injected skill returns no match instead of leaking the runner-up; `lastPromptHash` keeps a repeat prompt from being re-scored on every `PreInvocation`.
+- **Tiered injection.** High confidence sends the full body, medium sends a 2-line hint, none sends 0 tokens.
+- **Discovery that handles real skill folders.** Symlinked folders with a cycle guard, flat `skills/<name>.md` files, and active Antigravity plugin skills.
 
-Then enable it in `config.json` (copy `config.example.json` to `config.json`
-first) or in any file pointed to by `SKILLS_AUTO_CONFIG`:
+## Quick Start
 
-```json
-{
-  "embedding": {
-    "enabled": true
-  }
-}
-```
-
-Defaults for the rest of the block: `provider` is `"ollama"`, `baseUrl` is
-`"http://127.0.0.1:11434"`, `model` is `"qwen3-embedding:0.6b"`,
-`highThreshold` is `0.62`, `mediumThreshold` is `0.5`, `margin` is `0.06`,
-`mediumMargin` is `0.03`, `keepAlive` is `"30m"`, `timeoutMs` is `2500`, and
-`fallbackToLexical` is `true`.
-
-Behavior when enabled:
-
-- The prompt and any missing skill descriptions are embedded in one or two
-  local calls. Unchanged skills are served from the vector cache, so a typical
-  prompt needs one short embed call.
-- Cosine similarity is ranked across skills. High confidence injects the full
-  body, medium confidence injects the 2-line hint, and everything else adds
-  nothing.
-- Any failure (Ollama stopped, slow past `timeoutMs`, non-2xx response,
-  malformed JSON, dimension mismatch) falls back to the lexical scorer when
-  `fallbackToLexical` is true, and returns no match when it is false. Failures
-  never throw to the agent.
-- If Ollama is unreachable, routing still works and stays fast.
-
-**Privacy:** prompts and skill descriptions go only to the local Ollama
-instance at `embedding.baseUrl`. Nothing is sent to a cloud service, and no
-telemetry is collected. The vector cache lives in `~/.cache/skills-auto`
-(override with `SKILLS_AUTO_CACHE_DIR` or `embedding.cacheDir`).
-
-## Install
-
-Node.js 20 or newer must be on `PATH`. Keep the package folder layout intact:
-adapters resolve the core relative to their real path. If you move files
-around, set `SKILLS_AUTO_CORE=/absolute/path/to/bin/skills-route.mjs`.
+Requires Node.js 20+ on `PATH`. Keep the package folder layout intact: adapters resolve the core relative to
+their real path. If you move files around, set `SKILLS_AUTO_CORE=/absolute/path/to/bin/skills-route.mjs`.
 
 ### OpenCode
 
-Two ways to load it:
-
 ```bash
-# Global local plugin (symlink into the global plugins directory)
 ln -s /path/to/skills-auto/adapters/opencode/skills-auto.js ~/.config/opencode/plugins/skills-auto.js
 ```
 
-Or add the package directory to `plugins` in `opencode.json(c)`:
+Or list the package in `plugins` in `opencode.json(c)`:
 
 ```jsonc
-{
-  "plugins": ["/path/to/skills-auto"]
-}
+{ "plugins": ["/path/to/skills-auto"] }
 ```
 
-Verify with `opencode plugin list` (it should list `skills-auto`). The plugin
-hooks the `prompt` event:
-
-- If OpenCode already knows the matched skill id (from `ctx.skill.list()`), the
-  skill is attached natively as `event.prompt.skills.push({ id })`, including
-  multiple skills when `maxSkills` is greater than 1.
-- If a matched skill is not known to OpenCode, its `<auto_selected_skill>`
-  block is prepended to `event.prompt.text`.
-- A medium-confidence hint is prepended to `event.prompt.text` and never
-  attached to `event.prompt.skills`.
+Run `opencode plugin list` to confirm `skills-auto` is loaded. A skill OpenCode knows from `ctx.skill.list()` is attached
+natively as `event.prompt.skills.push({ id })`, including multiple skills when `maxSkills` is greater than 1. An unknown
+skill is prepended to `event.prompt.text` as an `<auto_selected_skill>` block; a medium hint goes to the text only, not to `skills`.
 
 ### Claude Code
-
-Load the package folder as a local plugin:
 
 ```bash
 claude --plugin-dir /path/to/skills-auto
 ```
 
-Or add it to a local marketplace and install `skills-auto`. It registers
-`SessionStart` and `UserPromptSubmit` hooks (`hooks/hooks.json`, format
-`claude`) and exposes the fallback skill `skills-auto:auto-skill-router` for
-clients without hooks.
+Registers `SessionStart` and `UserPromptSubmit` hooks (`hooks/hooks.json`, format `claude`) and exposes the fallback skill `skills-auto:auto-skill-router` for clients without hooks.
 
-### Antigravity App (Agent Plugins 1.1.0)
+### Antigravity App
 
-Add the package folder as a plugin. Antigravity detects the
-`agent-plugins.org` schema in root `plugin.json` and loads root `hooks.json`
-(`SessionStart` + `UserPromptSubmit`, format `portable`). Portable hooks
-require Antigravity App; the CLI and IDE use the native adapter below.
+Add the package folder as a plugin. The root `plugin.json` carries the `agent-plugins.org` schema (Agent Plugins
+1.1.0), and the root `hooks.json` registers `SessionStart` and `UserPromptSubmit` in `portable` format. Portable
+hooks need Antigravity App; the CLI and IDE use the native adapter below.
 
-### Antigravity CLI / IDE (native plugin)
-
-Symlink or copy the native adapter into the Antigravity plugins directory:
+### Antigravity CLI / IDE
 
 ```bash
 ln -s /path/to/skills-auto/adapters/antigravity-native ~/.gemini/config/plugins/skills-auto
 ```
 
-Native hooks have no `UserPromptSubmit` event. The adapter hooks `PreInvocation`
-(reads `lastUserInput`) and `SessionStart`. Dedupe is keyed by `conversationId`,
-so each skill is injected at most once per conversation, and repeated
-`PreInvocation` calls add nothing.
+Native hooks have `PreInvocation` (reads `lastUserInput`) and `SessionStart`, no `UserPromptSubmit`.
+Dedupe is keyed by `conversationId`, so each skill is injected at most once per conversation.
+
+## How It Works
+
+```text
+prompt
+  -> Layer 0  skip     empty prompt, repeated lastPromptHash, or chitchat
+  -> Layer 1  exact    skill id, name, or trigger phrase as whole words (single-word ids: /caveman)
+  -> Layer 2  score    lexical TF-IDF (default) or Ollama embeddings (opt-in)
+  -> dedupe            winner checked against session state first
+  -> inject            high: full body | medium: 2-line hint | none: 0 tokens
+```
+
+`SessionStart` resets session state. Oversized skills are truncated with a pointer to the full file, and every block keeps a valid closing tag.
+
+### Tiered injection
+
+| Tier | When it applies | What gets injected | Size |
+| --- | --- | --- | --- |
+| high | exact match, lexical candidate above `threshold`, or embedding cosine at or above `highThreshold` with `margin` | Full skill body inside `<auto_selected_skill name="..." id="..." path="...">` with the intro sentence | Up to `maxInjectChars` (default 9,500 chars) |
+| medium | embedding cosine at or above `mediumThreshold` with `mediumMargin` | Two-line `<suggested_skill ...>` hint with the file path, no body | About 2 lines |
+| none | skipped, ambiguous, below threshold, already injected, or error | Nothing | 0 tokens |
+
+## Local Ollama Embeddings
+
+Embedding mode matches prompts by meaning, including Indonesian to English requests. It talks to a local
+Ollama server over `POST /api/embed`, caches skill vectors on disk, and needs Ollama installed and running.
+
+**Fast path.** `npm run setup` probes Ollama, pulls `qwen3-embedding:0.6b` only when missing, smoke-tests
+`POST /api/embed`, and atomically merges the result into `config.json` without dropping unrelated keys:
+
+```bash
+npm run setup
+```
+
+Flags: `--model NAME`, `--base-url URL`, `--config PATH`, `--skip-pull`, `--dry-run`.
+Exit codes: `0` success (including dry runs), `1` a setup step failed (probe, model, pull, embed, or
+config), `2` an unknown flag or a missing flag value.
+
+**Manual path.** Run the pull yourself:
+
+```bash
+ollama pull qwen3-embedding:0.6b
+```
+
+Then enable it in `config.json` (copy `config.example.json` first) or in the file that `SKILLS_AUTO_CONFIG` points to:
+
+```json
+{ "embedding": { "enabled": true } }
+```
+
+The rest of the `embedding` block keeps its defaults; see the [full configuration reference](#configuration).
+
+**Fail-open and local.** When Ollama is offline, slow past `timeoutMs`, or returns a bad response, routing falls back to
+the lexical scorer if `embedding.fallbackToLexical` is true (the default) and returns no match if it is false. Failures
+never throw to the agent. Prompts and skill descriptions go only to the Ollama instance at `embedding.baseUrl`; no cloud
+service or telemetry is involved. The vector cache lives in `~/.cache/skills-auto` (override with `SKILLS_AUTO_CACHE_DIR` or `embedding.cacheDir`).
+
+## CLI
+
+```bash
+node bin/skills-route.mjs list [--cwd DIR] [--no-global]
+node bin/skills-route.mjs route --prompt "bikin banner promosi" --format text
+echo '{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/repo","prompt":"..."}' \
+  | node bin/skills-route.mjs route --stdin --format claude
+node bin/skills-route.mjs reset --session s1
+node bin/skills-route.mjs setup [--model NAME] [--base-url URL] [--config PATH] [--skip-pull] [--dry-run]
+```
+
+Options: `--cwd`, `--format`, `--stdin`, `--session`, `--state-dir`, `--max-chars`, `--reset`, `--no-global`, `--debug`, `--prompt`. Formats: `text`, `json`, `claude`, `portable`, `antigravity`, `opencode`.
+
+`setup` exits `0` on success (including dry runs), `1` on a failed setup step, and `2` on an unknown flag or missing value.
+
+## Benchmark
+
+`npm run eval` runs 28 labeled prompts (11 Indonesian, 9 English, 4 mixed, 4 null) over 6 fixture skills, including one
+body over 9,500 characters to exercise truncation. Null prompts cover chitchat, an unrelated coding request, a short ack, and punctuation.
+
+```bash
+npm run eval
+node eval/run-eval.mjs --json --mode lexical
+```
+
+Flags: `--json` prints the raw report object, and `--mode lexical|ollama|all` selects the scorer (default `all`).
+Each prompt runs in a fresh session with an isolated temporary state directory and `includeGlobal: false`.
+Metrics per mode: `precision`, `recall`, `falsePositiveRate`, and `avgLatencyMs`.
+
+Observed run with the default config and no Ollama server running (latency varies by machine):
+
+```text
+$ npm run eval
+lexical precision=1 recall=1 falsePositiveRate=0 avgLatencyMs=0.97
+ollama: skipped (unavailable)
+```
+
+The lexical numbers need no tuning. With no Ollama server, the ollama mode prints `ollama: skipped (unavailable)`
+and the run still exits 0. With Ollama up and the model pulled, `--mode ollama` or the default `all` reports the
+same metrics for the embedding scorer.
 
 ## Configuration
 
-Defaults live in `lib/config.mjs` and are mirrored in `config.example.json`.
-Copy `config.example.json` to `config.json` in the package root, or point
-`SKILLS_AUTO_CONFIG` at any JSON file. Invalid JSON falls back to the defaults.
-Precedence is defaults, then the config file, then programmatic overrides.
+Defaults live in `lib/config.mjs` and are mirrored in [`config.example.json`](./config.example.json). Copy it to
+`config.json` in the package root, or point `SKILLS_AUTO_CONFIG` at any JSON file. Precedence is defaults, then the
+config file, then programmatic overrides; invalid JSON falls back to defaults.
+
+Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`, `SKILLS_AUTO_CORE`, `SKILLS_AUTO_DEBUG=1`.
+
+<details>
+<summary>Full configuration reference</summary>
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -238,74 +219,17 @@ Precedence is defaults, then the config file, then programmatic overrides.
 | `embedding.timeoutMs` | `2500` | Embed request timeout in milliseconds |
 | `embedding.fallbackToLexical` | `true` | Fall back to the lexical scorer when embedding fails; `false` returns no match |
 
-Environment variables: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`,
-`SKILLS_AUTO_CACHE_DIR`, `SKILLS_AUTO_CORE`, `SKILLS_AUTO_DEBUG=1`.
+</details>
 
-## CLI
+## Architecture and Tests
 
-```bash
-node bin/skills-route.mjs list [--cwd DIR] [--no-global]
-node bin/skills-route.mjs route --prompt "bikin banner promosi" --format text
-echo '{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/repo","prompt":"..."}' \
-  | node bin/skills-route.mjs route --stdin --format claude
-node bin/skills-route.mjs reset --session s1
-node bin/skills-route.mjs setup [--model NAME] [--base-url URL] [--config PATH] [--skip-pull] [--dry-run]
-```
-
-Options include `--cwd`, `--format`, `--stdin`, `--session`, `--state-dir`,
-`--max-chars`, `--reset`, `--no-global`, `--debug`, and `--prompt`.
-
-`setup` exits `0` when setup succeeded (including dry runs), `1` when a setup
-step failed (probe, model, pull, embed, or config), and `2` on an unknown flag
-or a missing flag value.
-
-Formats: `text`, `json`, `claude`, `portable`, `antigravity`, `opencode`.
-
-## Eval benchmark
-
-`eval/` ships a small labeled benchmark: 28 prompts (11 Indonesian, 9 English,
-4 mixed, 4 null) over 6 fixture skills, including one body over 9,500
-characters to exercise truncation. Null entries cover chitchat, an unrelated
-coding request, a short ack, and punctuation only.
-
-```bash
-npm run eval
-node eval/run-eval.mjs --json
-node eval/run-eval.mjs --mode lexical
-```
-
-Flags: `--json` prints the raw report object, and `--mode lexical|ollama|all`
-selects the scorer (default `all`). Each prompt runs in a fresh session with an
-isolated temporary state directory and `includeGlobal: false`.
-
-Reported metrics per mode:
-
-- `precision`: correct non-null predictions divided by all non-null predictions
-- `recall`: correct non-null predictions divided by all non-null expected labels
-- `falsePositiveRate`: non-null predictions where the label was null, divided
-  by the number of null labels
-- `avgLatencyMs`: average routing time per prompt
-
-One observed run of `npm run eval` on the bundled 28-prompt set, with no Ollama
-server running (latency varies by machine):
-
-```text
-$ npm run eval
-lexical precision=1 recall=1 falsePositiveRate=0 avgLatencyMs=0.97
-ollama: skipped (unavailable)
-```
-
-The lexical numbers come from the default config with no tuning. When no Ollama
-server is running, the ollama mode prints `ollama: skipped (unavailable)` and
-the run still exits 0. With Ollama up and the model pulled, `--mode ollama` or
-the default `all` reports the same four metrics for the embedding scorer.
-
-## Layout
+The module map, data flow, and state and cache paths are in
+[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 ```text
 skills-auto/
 ├── bin/skills-route.mjs            # public entrypoint: pipeline, CLI, re-exports
-├── lib/                            # focused internals, each under 300 lines
+├── lib/
 │   ├── config.mjs                  # defaults and config loading
 │   ├── state.mjs                   # session state, atomic writes, pruning
 │   ├── discovery.mjs               # YAML subset, skill parsing, root scanning
@@ -314,40 +238,22 @@ skills-auto/
 │   ├── embedding.mjs               # Ollama client, vector cache, cosine, tiering
 │   ├── llm.mjs                     # optional OpenAI-compatible tie-breaker
 │   └── setup.mjs                   # one-command Ollama setup
-├── adapters/
-│   ├── opencode/skills-auto.js     # OpenCode V2 plugin adapter
-│   └── antigravity-native/         # native Antigravity plugin (CLI/IDE)
-│       ├── plugin.json
-│       ├── hooks.json              # PreInvocation + SessionStart
-│       └── route.mjs
-├── eval/
-│   ├── prompts.json                # 28 labeled prompts
-│   ├── run-eval.mjs                # metric runner
-│   └── fixtures/skills/            # 6 fixture skills
-├── docs/ARCHITECTURE.md            # module map, data flow, state and cache paths
-├── skills/auto-skill-router/       # fallback meta-skill for clients without hooks
-├── plugin.json                     # Agent Plugins 1.1.0 manifest (portable)
-├── hooks.json                      # portable hooks: SessionStart, UserPromptSubmit
-├── .claude-plugin/plugin.json      # Claude Code manifest
-├── hooks/hooks.json                # Claude Code hooks: SessionStart, UserPromptSubmit
-├── config.example.json             # defaults; copy to config.json to override
+├── adapters/                       # opencode/skills-auto.js, antigravity-native/
+├── eval/                           # labeled prompts, metric runner, fixtures
+├── skills/auto-skill-router/       # fallback skill for clients without hooks
+├── plugin.json, hooks.json         # Agent Plugins 1.1.0 manifest, portable hooks
+├── .claude-plugin/plugin.json      # Claude Code manifest; hooks/hooks.json alongside
+├── config.example.json
 ├── tests/                          # node:test suites
-├── package.json                    # zero npm dependencies
-└── LICENSE                         # MIT
+└── package.json                    # zero npm dependencies
 ```
-
-## Tests
 
 ```bash
 npm test
 ```
 
-The `node:test` suites cover config and state, discovery (symlinks, cycles,
-plugin roots, YAML edge cases), lexical scoring and chitchat filtering, tiered
-injection and output formats, the Ollama client and vector cache, the 3-layer
-routing pipeline and dedupe, the CLI through a symlinked bin, the OpenCode
-adapter, and the eval benchmark (prompt set shape, metrics, doc guards).
+`npm test` runs 104 `node:test` tests covering config, state, discovery, lexical, injection, embedding, routing, the OpenCode adapter, the setup CLI, and eval guards.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](./LICENSE).
