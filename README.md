@@ -9,7 +9,7 @@ Automatic skill router for OpenCode, Claude Code, and Antigravity. It injects re
 ![Zero dependencies](https://img.shields.io/badge/dependencies-0-blue?style=flat-square)
 ![MIT license](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 
-[Quick Start](#quick-start) · [How It Works](#how-it-works) · [Local Embeddings](#local-ollama-embeddings) · [Benchmark](#benchmark) · [Architecture](./docs/ARCHITECTURE.md)
+[Quick Start](#quick-start) · [How It Works](#how-it-works) · [Local Embeddings](#local-ollama-embeddings) · [Plugin Switcher](#plugin-switcher-antigravity) · [Benchmark](#benchmark) · [Architecture](./docs/ARCHITECTURE.md)
 
 </div>
 
@@ -79,7 +79,8 @@ hooks need Antigravity App; the CLI and IDE use the native adapter below.
 ln -s /path/to/skills-auto/adapters/antigravity-native ~/.gemini/config/plugins/skills-auto
 ```
 
-Native hooks have `PreInvocation` (reads `lastUserInput`) and `SessionStart`, no `UserPromptSubmit`.
+Native hooks have `PreInvocation` (reads `lastUserInput`), `SessionStart`, and `Stop`, with no `UserPromptSubmit`.
+The adapter also bundles the `switch-use` and `switch-reset` skills.
 Dedupe is keyed by `conversationId`, so each skill is injected at most once per conversation.
 
 ## How It Works
@@ -147,6 +148,7 @@ node bin/skills-route.mjs route --prompt "bikin banner promosi" --format text
 echo '{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/repo","prompt":"..."}' \
   | node bin/skills-route.mjs route --stdin --format claude
 node bin/skills-route.mjs reset --session s1
+node bin/skills-route.mjs scan
 node bin/skills-route.mjs setup [--model NAME] [--base-url URL] [--config PATH] [--skip-pull] [--dry-run]
 ```
 
@@ -267,7 +269,7 @@ Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`
 | `switcher.emitCatalog` | `false` | Append a disabled plugin catalog to SessionStart alerts |
 | `switcher.keep` | `["skills-auto"]` | Plugins never disabled or flagged |
 | `switcher.ignore` | `[]` | Plugins excluded from scan alerts and sweeps |
-| `switcher.overrides` | `{}` | Manual mode overrides (`direct-read` or `enable-subagent`) per plugin |
+| `switcher.overrides` | `{}` | Manual mode overrides (`direct-read`, `enable-subagent`, or `ui-only`) per plugin |
 | `switcher.dataDir` | `""` | Usage data directory; empty uses `SKILLS_AUTO_DATA_DIR` or `~/.cache/skills-auto` |
 
 </details>
@@ -306,7 +308,7 @@ skills-auto/
 npm test
 ```
 
-`npm test` runs 182 `node:test` tests covering config, state, discovery, lexical, injection, embedding, routing, the OpenCode adapter, the setup CLI, the plugin switcher, and eval guards.
+`npm test` runs 185 `node:test` tests covering config, state, discovery, lexical, injection, embedding, routing, the OpenCode adapter, the setup CLI, the plugin switcher, and eval guards.
 
 ## License
 
