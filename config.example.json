@@ -28,5 +28,17 @@
     "keepAlive": "30m",
     "timeoutMs": 2500,
     "fallbackToLexical": true
+  },
+  "switcher": {
+    "enabled": false,
+    "autoDisable": "manual",
+    "idleMinutes": 30,
+    "thresholdTokens": 800,
+    "staleDays": 14,
+    "emitCatalog": false,
+    "keep": ["skills-auto"],
+    "ignore": [],
+    "overrides": {},
+    "dataDir": ""
   }
 }
