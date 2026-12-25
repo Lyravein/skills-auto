@@ -1,0 +1,7 @@
+# Local user config (written by `skills-route setup`)
+config.json
+
+# Dependencies and scratch artifacts
+node_modules/
+.DS_Store
+*.tmp

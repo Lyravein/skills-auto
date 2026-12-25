@@ -166,6 +166,47 @@ test("classifySimilarity applies thresholds and margins", () => {
   assert.equal(classifySimilarity([], embedding), "none");
 });
 
+test("classifySimilarity keeps a close high-score pair as medium", () => {
+  const embedding = embeddingConfig();
+  assert.equal(classifySimilarity([{ score: 0.701 }, { score: 0.695 }], embedding), "medium");
+  assert.equal(classifySimilarity([{ score: 0.9 }, { score: 0.86 }], embedding), "medium");
+  assert.equal(classifySimilarity([{ score: 0.701 }, { score: 0.6 }], embedding), "high");
+  assert.equal(classifySimilarity([{ score: 0.52 }, { score: 0.5 }], embedding), "none");
+});
+
+test("scoreEmbedding chunks large catalogs into batches of 32 skills", async () => {
+  const cacheDir = makeTempDir();
+  let running = null;
+  try {
+    running = await startServer(embedHandler(() => [1, 0, 0, 0]));
+    const skills = [];
+    for (let i = 0; i < 40; i += 1) {
+      skills.push({
+        id: `skill-${i}`,
+        name: `skill-${i}`,
+        description: `Skill number ${i}`,
+        triggers: [],
+        body: "",
+      });
+    }
+    const embedding = embeddingConfig({ cacheDir, baseUrl: running.url });
+    const env = {};
+    const result = await scoreEmbedding({ prompt: "pick a skill", skills, embedding, env });
+    assert.equal(result.ok, true);
+    assert.equal(result.ranked.length, 40);
+    assert.equal(running.requests.length, 3);
+    assert.equal(running.requests[0].body.input.length, 1);
+    assert.equal(running.requests[1].body.input.length, 32);
+    assert.equal(running.requests[2].body.input.length, 8);
+    const cached = loadVectorCache(vectorCachePath({ embedding, env }));
+    assert.ok(cached);
+    assert.equal(Object.keys(cached.entries).length, 40);
+  } finally {
+    await closeServer(running?.server);
+    removeDir(cacheDir);
+  }
+});
+
 test("caches skill vectors on disk and reuses them", async () => {
   const cacheDir = makeTempDir();
   let running = null;

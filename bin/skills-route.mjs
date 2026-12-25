@@ -339,6 +339,10 @@ function resolveReal(p) {
 }
 
 if (process.argv[1] && resolveReal(process.argv[1]) === resolveReal(fileURLToPath(import.meta.url))) {
+  // Exit quietly when the consumer closes the pipe early (for example, piping into head).
+  process.stdout.on("error", (err) => {
+    if (err?.code === "EPIPE") process.exit(0)
+  })
   main().catch((err) => {
     process.stderr.write(`skills-route: ${err?.stack || err}\n`)
     process.exitCode = 1

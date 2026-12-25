@@ -7,7 +7,7 @@ import path from "node:path"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
-import { runSetup, resolveConfigPath, defaultRunPull } from "../lib/setup.mjs"
+import { runSetup, resolveConfigPath, defaultRunPull, DEFAULT_EMBED_TIMEOUT_MS } from "../lib/setup.mjs"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const BIN = path.join(ROOT, "bin", "skills-route.mjs")
@@ -338,6 +338,49 @@ test("embed failure fails at embed step without writing config", async () => {
     assertPrefixed(log.lines)
   } finally {
     await mock.close()
+    removeDir(dir)
+  }
+})
+
+test("embedTimeoutMs defaults to 30000 and a custom value reaches the smoke test", async () => {
+  assert.ok(DEFAULT_EMBED_TIMEOUT_MS >= 30000, `default ${DEFAULT_EMBED_TIMEOUT_MS}`)
+  const dir = makeTempDir()
+  try {
+    const configPath = path.join(dir, "config.json")
+    const log = collector()
+    // Probe succeeds, then /api/embed never answers so only the embed timeout ends the run.
+    const hangingFetch = (url, init) => {
+      if (String(url).endsWith("/api/tags")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ models: [{ name: DEFAULT_MODEL }] }),
+        })
+      }
+      return new Promise((resolve, reject) => {
+        const signal = init?.signal
+        const abort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+        if (signal?.aborted) abort()
+        else signal?.addEventListener("abort", abort)
+      })
+    }
+    const started = Date.now()
+    const result = await runSetup({
+      configPath,
+      baseUrl: "http://127.0.0.1:9",
+      embedTimeoutMs: 80,
+      fetchImpl: hangingFetch,
+      log: log.log,
+    })
+    const elapsed = Date.now() - started
+    assert.equal(result.ok, false)
+    assert.equal(result.step, "embed")
+    assert.equal(result.exitCode, 1)
+    assert.match(log.lines.join("\n"), /timeout/)
+    assert.ok(elapsed < 2000, `elapsed ${elapsed}ms`)
+    assert.equal(fs.existsSync(configPath), false)
+    assertPrefixed(log.lines)
+  } finally {
     removeDir(dir)
   }
 })
