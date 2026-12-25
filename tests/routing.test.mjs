@@ -641,6 +641,54 @@ test("list and route CLI work when invoked through a symlinked bin", () => {
   }
 })
 
+test("CLI reset removes the state file inside configured stateDir", () => {
+  const { root, skillsDir } = makeFixture()
+  try {
+    const stateDir = path.join(root, "state")
+    const configPath = path.join(root, "config.json")
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        extraSkillDirs: [skillsDir],
+        stateDir,
+        llm: { enabled: false },
+        embedding: { enabled: false },
+      }),
+    )
+    const env = { ...process.env, SKILLS_AUTO_CONFIG: configPath, HOME: root }
+    delete env.SKILLS_AUTO_STATE_DIR
+
+    execFileSync(
+      process.execPath,
+      [
+        BIN_PATH,
+        "route",
+        "--prompt",
+        "bikin banner promosi",
+        "--format",
+        "json",
+        "--cwd",
+        root,
+        "--no-global",
+        "--session",
+        "cli-reset-1",
+      ],
+      { env, encoding: "utf8" },
+    )
+    const stateFiles = () => fs.readdirSync(stateDir).filter((name) => name.endsWith(".json"))
+    assert.equal(stateFiles().length, 1)
+
+    execFileSync(
+      process.execPath,
+      [BIN_PATH, "reset", "--session", "cli-reset-1", "--cwd", root],
+      { env, encoding: "utf8" },
+    )
+    assert.equal(stateFiles().length, 0)
+  } finally {
+    cleanup(root)
+  }
+})
+
 test("state pruning runs on write", async () => {
   const { root } = makeFixture()
   try {

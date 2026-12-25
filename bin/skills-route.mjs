@@ -251,6 +251,7 @@ async function main() {
       sessionId: argv.session,
       cwd: argv.cwd || process.cwd(),
       stateDir: typeof argv["state-dir"] === "string" ? argv["state-dir"] : undefined,
+      config: loadConfig(),
     })
     return
   }

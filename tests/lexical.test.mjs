@@ -104,6 +104,25 @@ test("exactMatch handles slash ids and word boundaries", () => {
   assert.deepEqual(exactMatch([named], "please use Banner Design here"), { skill: named, kind: "name" })
 })
 
+test("single-word identifiers require an explicit slash prefix in exactMatch", () => {
+  const skill = makeSkill({ id: "design", name: "design", triggers: ["design"] })
+  const skills = [skill]
+  assert.equal(exactMatch(skills, "design a database schema"), null)
+  assert.deepEqual(exactMatch(skills, "use /design for this"), { skill, kind: "id" })
+  assert.equal(exactMatch(skills, "/designs"), null)
+
+  const hyphen = makeSkill({
+    id: "banner-design",
+    name: "banner-design",
+    triggers: ["bikin banner"],
+  })
+  assert.deepEqual(exactMatch([hyphen], "banner-design blog"), { skill: hyphen, kind: "id" })
+  assert.deepEqual(exactMatch([hyphen], "tolong bikin banner"), { skill: hyphen, kind: "trigger" })
+
+  const caveman = makeSkill({ id: "caveman-skill", name: "caveman-skill", triggers: ["caveman"] })
+  assert.equal(exactMatch([caveman], "answer in caveman style"), null)
+})
+
 test("isChitchat classifies ack prompts", () => {
   assert.ok(CHITCHAT_WORDS instanceof Set)
   assert.ok(CHITCHAT_WORDS.has("makasih"))

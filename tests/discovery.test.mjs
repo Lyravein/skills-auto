@@ -145,6 +145,36 @@ test("includeGlobal false stops when parent is home", () => {
   }
 })
 
+test("includeGlobal false with cwd equal to home does not walk above home", () => {
+  const tmp = tempDir()
+  try {
+    const home = path.join(tmp, "home")
+    writeSkill(
+      path.join(tmp, ".agents", "skills"),
+      "above-home-skill",
+      "name: above-home-skill\ndescription: Skill above the home directory.",
+    )
+    writeSkill(
+      path.join(home, ".agents", "skills"),
+      "home-skill",
+      "name: home-skill\ndescription: Home level skill.",
+    )
+    const skills = discoverSkills({ cwd: home, home, includeGlobal: false })
+    const ids = skills.map((s) => s.id)
+    assert.ok(ids.includes("home-skill"))
+    assert.equal(ids.includes("above-home-skill"), false)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test("parses inline flow list with quoted hash and trailing comment", () => {
+  const parsed = parseFrontmatter(
+    ['---', "name: flow", 'triggers: ["literal # tag", build] # trailing', "---", "", "Body"].join("\n"),
+  )
+  assert.deepEqual(parsed.data.triggers, ["literal # tag", "build"])
+})
+
 test("parses plain multi-line description with inline comment", () => {
   const parsed = parseFrontmatter(
     [
