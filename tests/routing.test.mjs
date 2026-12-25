@@ -425,6 +425,45 @@ test("embedding high tier wins over lexical", async () => {
   }
 })
 
+test("maxSkills multi-pick falls back to default floor when thresholds are omitted", async () => {
+  const { root } = makeFixture()
+  let running = null
+  try {
+    // High confidence with a runner-up at cosine 0.10: the omitted highThreshold
+    // must resolve to the default floor so the runner-up is not injected.
+    const vector = [0.9, 0.1, Math.sqrt(1 - 0.9 * 0.9 - 0.1 * 0.1), 0]
+    running = await startServer(embedHandlerFor(vector))
+    const config = {
+      extraSkillDirs: [path.join(root, "skills")],
+      disabledSkills: [...core.DEFAULT_CONFIG.disabledSkills],
+      stateDir: path.join(root, "state"),
+      maxSkills: 2,
+      embedding: {
+        enabled: true,
+        baseUrl: running.url,
+        model: "mock",
+        cacheDir: path.join(root, "cache"),
+      },
+    }
+    const result = await core.route({
+      prompt: "design promo material for the launch",
+      cwd: root,
+      sessionId: "floor-1",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.confidence, "high")
+    assert.equal(result.layer, "embedding")
+    assert.equal(result.skill?.id, "banner-design")
+    assert.equal(result.skills.length, 1)
+    assert.ok(!result.injection.includes("banner-copy"))
+  } finally {
+    await closeServer(running?.server)
+    cleanup(root)
+  }
+})
+
 test("ambiguous candidates with local llm tie-breaker and no api key", async () => {
   const { root } = makeFixture()
   let running = null

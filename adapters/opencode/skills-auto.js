@@ -56,7 +56,6 @@ const SkillsAutoPlugin = {
 
   async setup(ctx) {
     const { route, buildInjection, loadConfig } = await loadCore()
-    const cfg = loadConfig()
     const cwd = ctx?.location?.directory || process.cwd()
 
     await ctx?.session?.hook?.("prompt", async (event) => {
@@ -104,7 +103,7 @@ const SkillsAutoPlugin = {
         }
       }
       if (!unknown.length) return
-      const injection = buildInjection(unknown, { maxChars: cfg.maxInjectChars, confidence: "high" })
+      const injection = buildInjection(unknown, { maxChars: loadConfig().maxInjectChars, confidence: "high" })
       if (injection) event.prompt.text = `${injection}\n\n${prompt}`
     })
   },

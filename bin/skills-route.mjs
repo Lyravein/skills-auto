@@ -112,7 +112,9 @@ export async function route({
       const top = ranked[0]
       if (!top || confidence === "none") return done("embedding", "none", [], "", ranked)
       if (state.injected[top.skill.id]) return done("embedding", "none", [], "", ranked)
-      const floor = confidence === "high" ? embedding.highThreshold : embedding.mediumThreshold
+      const floor = confidence === "high"
+        ? (Number.isFinite(embedding.highThreshold) ? embedding.highThreshold : DEFAULT_CONFIG.embedding.highThreshold)
+        : (Number.isFinite(embedding.mediumThreshold) ? embedding.mediumThreshold : DEFAULT_CONFIG.embedding.mediumThreshold)
       const picked = [top.skill]
       for (const entry of ranked.slice(1)) {
         if (picked.length >= maxSkills) break

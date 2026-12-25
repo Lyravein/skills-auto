@@ -21,7 +21,9 @@ The router runs three layers before injection:
    at zero cost and never reach a scorer.
 2. **Layer 1: exact match.** A skill id, skill name, or declared trigger phrase
    appearing as a whole word sequence selects that skill with high confidence,
-   bypassing score thresholds.
+   bypassing score thresholds. Single-word ids and names (e.g. `/caveman`)
+   require a leading slash prefix, while hyphenated ids and multi-word trigger
+   phrases match as whole word sequences.
 3. **Layer 2: primary scorer.** The hardened lexical scorer (default) or the
    opt-in local Ollama embedding scorer ranks all discovered skills. The winner
    is checked against session state first, so a skill injected earlier in the

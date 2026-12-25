@@ -27,6 +27,7 @@ stays under 300 lines.
 prompt
   -> Layer 0 skip: empty prompt, repeated prompt hash, chitchat
   -> Layer 1 exact match: skill id, name, or trigger phrase as a whole word
+     (single-word ids/names need a leading slash, e.g. /caveman)
   -> Layer 2 primary scorer: embedding when enabled, else hardened lexical
   -> winner-first dedupe against session state
   -> tiered injection: high full body, medium two-line hint, none zero tokens

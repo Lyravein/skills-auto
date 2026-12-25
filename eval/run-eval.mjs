@@ -79,6 +79,8 @@ async function evaluate({ prompts, workspace, stateDir, mode }) {
     embedding: {
       enabled: mode === "ollama",
       cacheDir: path.join(workspace, "cache"),
+      // Ollama failures must surface as no-match, never as lexical fallback.
+      fallbackToLexical: mode !== "ollama",
     },
   })
   const predictions = []
