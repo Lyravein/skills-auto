@@ -203,3 +203,80 @@ test("self-plugin skills-auto is skipped even when enabled", () => {
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+function writeHostFixture(root, home, plugins) {
+  const extra = path.join(root, "extra-skills")
+  writeSkillFile(path.join(home, ".agents", "skills", "agents-global"), "agents-global")
+  writeSkillFile(path.join(home, ".config", "opencode", "skills", "oc-config-global"), "oc-config-global")
+  writeSkillFile(path.join(home, ".opencode", "skills", "oc-home-global"), "oc-home-global")
+  writeSkillFile(path.join(home, ".claude", "skills", "claude-global"), "claude-global")
+  writeSkillFile(path.join(home, ".gemini", "config", "skills", "gemini-config"), "gemini-config")
+  writeSkillFile(path.join(home, ".gemini", "antigravity", "skills", "gemini-antigravity"), "gemini-antigravity")
+  writeSkillFile(path.join(root, ".agents", "skills", "proj-agents"), "proj-agents")
+  writeSkillFile(path.join(root, ".opencode", "skills", "proj-opencode"), "proj-opencode")
+  writeSkillFile(path.join(root, ".gemini", "antigravity", "skills", "proj-gemini"), "proj-gemini")
+  writeSkillFile(path.join(extra, "extra-skill"), "extra-skill")
+  writePluginConfig(home, { alpha: { enabled: true }, beta: { enabled: false } })
+  writePluginSkill(path.join(plugins, "alpha"), "alpha-skill")
+  writePluginSkill(path.join(plugins, "beta"), "beta-skill")
+  return extra
+}
+
+test("host opencode excludes .gemini global subdirs and plugin skills", () => {
+  const { root, home, plugins } = makeFixture()
+  try {
+    const extra = writeHostFixture(root, home, plugins)
+    const skills = discoverSkills({
+      cwd: root,
+      home,
+      includeGlobal: true,
+      extraSkillDirs: [extra],
+      host: "opencode",
+      config: { ...DEFAULT_CONFIG, switcher: { ...DEFAULT_CONFIG.switcher, enabled: true } },
+    })
+    const found = idsOf(skills)
+    for (const expected of [
+      "agents-global",
+      "oc-config-global",
+      "oc-home-global",
+      "claude-global",
+      "proj-agents",
+      "proj-opencode",
+      "extra-skill",
+    ]) {
+      assert.ok(found.includes(expected), `missing ${expected}`)
+    }
+    for (const excluded of [
+      "alpha-skill",
+      "beta-skill",
+      "gemini-config",
+      "gemini-antigravity",
+      "proj-gemini",
+    ]) {
+      assert.equal(found.includes(excluded), false, `unexpected ${excluded}`)
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("default and antigravity hosts keep .gemini global subdirs and plugin skills", () => {
+  const { root, home, plugins } = makeFixture()
+  try {
+    writeHostFixture(root, home, plugins)
+    for (const host of ["", "default", "antigravity"]) {
+      const found = idsOf(discoverSkills({
+        cwd: root,
+        home,
+        includeGlobal: true,
+        host,
+        config: { ...DEFAULT_CONFIG, switcher: { ...DEFAULT_CONFIG.switcher, enabled: true } },
+      }))
+      for (const expected of ["alpha-skill", "beta-skill", "gemini-config", "gemini-antigravity"]) {
+        assert.ok(found.includes(expected), `host "${host}" missing ${expected}`)
+      }
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

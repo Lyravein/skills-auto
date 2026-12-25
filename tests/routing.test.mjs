@@ -1156,3 +1156,365 @@ test("package.json includes scan script", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"))
   assert.equal(pkg.scripts.scan, "node bin/skills-route.mjs scan")
 })
+
+function makeHybridFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "skills-auto-hybrid-"))
+  const skillsDir = path.join(root, "skills")
+  const writeSkill = (id, description, body) => {
+    const dir = path.join(skillsDir, id)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, "SKILL.md"),
+      `---\nname: ${id}\ndescription: ${description}\n---\n\n${body}\n`,
+    )
+  }
+  writeSkill("semgrep", "Scan source code with semgrep static analysis rules", "Run semgrep scans.")
+  writeSkill("semgrep-rule-creator", "Create custom semgrep rules for static analysis", "Author semgrep rules.")
+  writeSkill("banner-design", "Design banners for social media and print", "Follow banner steps.")
+  writeSkill("canva-instagram-post", "Create canva instagram post graphics", "Make canva posts.")
+  return { root, skillsDir }
+}
+
+function hybridEmbedServer(vectors, promptVector) {
+  return startServer((body, req, res) => {
+    if (req.url === "/api/embed") {
+      const inputs = Array.isArray(body?.input) ? body.input : [body?.input]
+      const embeddings = inputs.map((text) => {
+        const value = String(text)
+        for (const [id, vec] of Object.entries(vectors)) {
+          if (value.startsWith(`${id}\n`)) return vec
+        }
+        return promptVector
+      })
+      sendJson(res, 200, { model: body?.model, embeddings })
+      return
+    }
+    if (req.url === "/chat/completions") {
+      sendJson(res, 200, { choices: [{ message: { content: "{\"skill\":null}" } }] })
+      return
+    }
+    sendJson(res, 404, {})
+  })
+}
+
+function seedInjected(root, sessionId, injected) {
+  const dir = path.join(root, "state")
+  fs.mkdirSync(dir, { recursive: true })
+  const file = stateFilePath(dir, sessionKey({ sessionId, cwd: root }))
+  fs.writeFileSync(file, JSON.stringify({ injected, updatedAt: Date.now() }))
+}
+
+async function withHybrid(fn) {
+  const { root } = makeHybridFixture()
+  let running = null
+  try {
+    return await fn({ root, setServer: (value) => (running = value) })
+  } finally {
+    await closeServer(running?.server)
+    cleanup(root)
+  }
+}
+
+const ORTHO = [0, 0, 0, 1]
+
+test("embedding none falls through to lexical when fallbackToLexical is enabled", async () => {
+  await withHybrid(async ({ root, setServer }) => {
+    const running = await hybridEmbedServer(
+      {
+        semgrep: [1, 0, 0, 0],
+        "semgrep-rule-creator": [0, 1, 0, 0],
+        "banner-design": [0, 0, 1, 0],
+        "canva-instagram-post": [0.6, 0.8, 0, 0],
+      },
+      ORTHO,
+    )
+    setServer(running)
+    const config = routingConfig(root, {
+      embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
+    })
+    const result = await core.route({
+      prompt: "semgrep rule creator",
+      cwd: root,
+      sessionId: "hybrid-none-1",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "lexical")
+    assert.equal(result.confidence, "high")
+    assert.equal(result.skill?.id, "semgrep-rule-creator")
+  })
+})
+
+test("embedding none returns none when fallbackToLexical is false", async () => {
+  await withHybrid(async ({ root, setServer }) => {
+    const running = await hybridEmbedServer(
+      {
+        semgrep: [1, 0, 0, 0],
+        "semgrep-rule-creator": [0, 1, 0, 0],
+        "banner-design": [0, 0, 1, 0],
+        "canva-instagram-post": [0.6, 0.8, 0, 0],
+      },
+      ORTHO,
+    )
+    setServer(running)
+    const config = routingConfig(root, {
+      embedding: {
+        enabled: true,
+        fallbackToLexical: false,
+        baseUrl: running.url,
+        cacheDir: path.join(root, "cache"),
+      },
+    })
+    const result = await core.route({
+      prompt: "semgrep rule creator",
+      cwd: root,
+      sessionId: "hybrid-none-2",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "embedding")
+    assert.equal(result.confidence, "none")
+    assert.equal(result.skill, null)
+    assert.equal(result.injection, "")
+  })
+})
+
+test("embedding medium wrong sibling yields to an unambiguous lexical winner", async () => {
+  const cases = [
+    {
+      sessionId: "hybrid-med-1",
+      prompt: "semgrep rule creator",
+      expected: "semgrep-rule-creator",
+      vectors: {
+        semgrep: [1, 0, 0, 0],
+        "semgrep-rule-creator": [0, 1, 0, 0],
+        "banner-design": ORTHO,
+        "canva-instagram-post": ORTHO,
+      },
+    },
+    {
+      sessionId: "hybrid-med-2",
+      prompt: "design a wide banner for a storefront",
+      expected: "banner-design",
+      vectors: {
+        semgrep: ORTHO,
+        "semgrep-rule-creator": ORTHO,
+        "banner-design": [0, 1, 0, 0],
+        "canva-instagram-post": [1, 0, 0, 0],
+      },
+    },
+  ]
+  for (const item of cases) {
+    await withHybrid(async ({ root, setServer }) => {
+      const running = await hybridEmbedServer(item.vectors, MEDIUM_PROMPT_VECTOR)
+      setServer(running)
+      const config = routingConfig(root, {
+        embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
+        llm: { enabled: true, baseUrl: running.url, model: "mock" },
+      })
+      const result = await core.route({
+        prompt: item.prompt,
+        cwd: root,
+        sessionId: item.sessionId,
+        format: "json",
+        config,
+        includeGlobal: false,
+      })
+      assert.equal(result.layer, "lexical", item.prompt)
+      assert.equal(result.confidence, "high", item.prompt)
+      assert.equal(result.skill?.id, item.expected, item.prompt)
+      const llmRequests = running.requests.filter((entry) => entry.url === "/chat/completions")
+      assert.equal(llmRequests.length, 0, item.prompt)
+    })
+  }
+})
+
+test("embedding medium keeps embedding flow when lexical is ambiguous", async () => {
+  await withHybrid(async ({ root, setServer }) => {
+    const running = await hybridEmbedServer(
+      {
+        semgrep: [0, 1, 0, 0],
+        "semgrep-rule-creator": [1, 0, 0, 0],
+        "banner-design": ORTHO,
+        "canva-instagram-post": ORTHO,
+      },
+      MEDIUM_PROMPT_VECTOR,
+    )
+    setServer(running)
+    const config = routingConfig(root, {
+      embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
+    })
+    const result = await core.route({
+      prompt: "create custom semgrep rules",
+      cwd: root,
+      sessionId: "hybrid-med-3",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "embedding")
+    assert.equal(result.confidence, "medium")
+    assert.equal(result.skill?.id, "semgrep-rule-creator")
+  })
+})
+
+test("embedding medium keeps embedding flow when fallbackToLexical is false", async () => {
+  await withHybrid(async ({ root, setServer }) => {
+    const running = await hybridEmbedServer(
+      {
+        semgrep: [1, 0, 0, 0],
+        "semgrep-rule-creator": [0, 1, 0, 0],
+        "banner-design": ORTHO,
+        "canva-instagram-post": ORTHO,
+      },
+      MEDIUM_PROMPT_VECTOR,
+    )
+    setServer(running)
+    const config = routingConfig(root, {
+      embedding: {
+        enabled: true,
+        fallbackToLexical: false,
+        baseUrl: running.url,
+        cacheDir: path.join(root, "cache"),
+      },
+    })
+    const result = await core.route({
+      prompt: "create semgrep rule",
+      cwd: root,
+      sessionId: "hybrid-med-4",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "embedding")
+    assert.equal(result.confidence, "medium")
+    assert.equal(result.skill?.id, "semgrep")
+  })
+})
+
+test("embedding medium top injected still injects the lexical winner", async () => {
+  await withHybrid(async ({ root, setServer }) => {
+    const running = await hybridEmbedServer(
+      {
+        semgrep: [1, 0, 0, 0],
+        "semgrep-rule-creator": [0, 1, 0, 0],
+        "banner-design": ORTHO,
+        "canva-instagram-post": ORTHO,
+      },
+      MEDIUM_PROMPT_VECTOR,
+    )
+    setServer(running)
+    seedInjected(root, "hybrid-med-5", { semgrep: Date.now() })
+    const config = routingConfig(root, {
+      embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
+    })
+    const result = await core.route({
+      prompt: "semgrep rule creator",
+      cwd: root,
+      sessionId: "hybrid-med-5",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "lexical")
+    assert.equal(result.confidence, "high")
+    assert.equal(result.skill?.id, "semgrep-rule-creator")
+  })
+})
+
+test("embedding medium lexical winner already injected returns lexical none", async () => {
+  await withHybrid(async ({ root, setServer }) => {
+    const running = await hybridEmbedServer(
+      {
+        semgrep: [1, 0, 0, 0],
+        "semgrep-rule-creator": [0, 1, 0, 0],
+        "banner-design": ORTHO,
+        "canva-instagram-post": ORTHO,
+      },
+      MEDIUM_PROMPT_VECTOR,
+    )
+    setServer(running)
+    seedInjected(root, "hybrid-med-6", { "semgrep-rule-creator": Date.now() })
+    const config = routingConfig(root, {
+      embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
+    })
+    const result = await core.route({
+      prompt: "semgrep rule creator",
+      cwd: root,
+      sessionId: "hybrid-med-6",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "lexical")
+    assert.equal(result.confidence, "none")
+    assert.equal(result.skill, null)
+    assert.equal(result.injection, "")
+  })
+})
+
+test("embedding medium lexical override with maxSkills 2 picks only lexical candidates", async () => {
+  await withHybrid(async ({ root, setServer }) => {
+    const running = await hybridEmbedServer(
+      {
+        semgrep: [0, 1, 0, 0],
+        "semgrep-rule-creator": ORTHO,
+        "banner-design": ORTHO,
+        "canva-instagram-post": [1, 0, 0, 0],
+      },
+      MEDIUM_PROMPT_VECTOR,
+    )
+    setServer(running)
+    const config = routingConfig(root, {
+      maxSkills: 2,
+      embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
+    })
+    const result = await core.route({
+      prompt: "semgrep rule creator",
+      cwd: root,
+      sessionId: "hybrid-med-7",
+      format: "json",
+      config,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "lexical")
+    assert.equal(result.confidence, "high")
+    assert.deepEqual(result.skills.map((skill) => skill.id), ["semgrep-rule-creator", "semgrep"])
+  })
+})
+
+test("partial config omitting fallbackToLexical defaults to true", async () => {
+  await withHybrid(async ({ root, setServer }) => {
+    const running = await hybridEmbedServer(
+      {
+        semgrep: [1, 0, 0, 0],
+        "semgrep-rule-creator": [0, 1, 0, 0],
+        "banner-design": [0, 0, 1, 0],
+        "canva-instagram-post": [0.6, 0.8, 0, 0],
+      },
+      ORTHO,
+    )
+    setServer(running)
+    const base = routingConfig(root, {
+      embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
+    })
+    const partial = {
+      ...base,
+      embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
+    }
+    assert.equal("fallbackToLexical" in partial.embedding, false)
+    const result = await core.route({
+      prompt: "semgrep rule creator",
+      cwd: root,
+      sessionId: "hybrid-med-8",
+      format: "json",
+      config: partial,
+      includeGlobal: false,
+    })
+    assert.equal(result.layer, "lexical")
+    assert.equal(result.confidence, "high")
+    assert.equal(result.skill?.id, "semgrep-rule-creator")
+  })
+})

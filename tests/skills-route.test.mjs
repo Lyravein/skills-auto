@@ -3,6 +3,10 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { spawnSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
+
+const BIN = fileURLToPath(new URL("../bin/skills-route.mjs", import.meta.url))
 
 import {
   route,
@@ -236,4 +240,59 @@ test("loadConfig merges file values over defaults", () => {
   assert.equal(cfg.threshold, 2.5)
   assert.equal(cfg.maxSkills, 1)
   assert.equal(typeof cfg.llm.enabled, "boolean")
+})
+
+test("CLI --host validation rejects missing and invalid values with exit code 2", () => {
+  const { root, skillsDir } = makeFixture()
+  try {
+    const configPath = path.join(root, "config.json")
+    fs.writeFileSync(configPath, JSON.stringify({ extraSkillDirs: [skillsDir], llm: { enabled: false } }))
+    const env = { ...process.env, SKILLS_AUTO_CONFIG: configPath, HOME: root }
+    for (const args of [["list", "--host"], ["list", "--host", "bogus"]]) {
+      const res = spawnSync(process.execPath, [BIN, ...args], { env, encoding: "utf8" })
+      assert.equal(res.status, 2, args.join(" "))
+      assert.match(res.stderr, /--host/)
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("CLI --host opencode works on list and route", () => {
+  const { root, skillsDir } = makeFixture()
+  try {
+    const configPath = path.join(root, "config.json")
+    fs.writeFileSync(configPath, JSON.stringify({ extraSkillDirs: [skillsDir], llm: { enabled: false } }))
+    const env = { ...process.env, SKILLS_AUTO_CONFIG: configPath, HOME: root }
+    const list = spawnSync(process.execPath, [BIN, "list", "--host", "opencode", "--cwd", root, "--no-global"], {
+      env,
+      encoding: "utf8",
+    })
+    assert.equal(list.status, 0, list.stderr)
+    assert.ok(list.stdout.includes("banner-design"), list.stdout)
+    const routed = spawnSync(
+      process.execPath,
+      [
+        BIN,
+        "route",
+        "--host",
+        "opencode",
+        "--prompt",
+        "bikin banner promosi",
+        "--format",
+        "json",
+        "--cwd",
+        root,
+        "--no-global",
+        "--state-dir",
+        path.join(root, "cli-host-state"),
+      ],
+      { env, encoding: "utf8" },
+    )
+    assert.equal(routed.status, 0, routed.stderr)
+    const parsed = JSON.parse(routed.stdout)
+    assert.equal(parsed.skill, "banner-design")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -42,11 +42,28 @@ prompt
 When embedding is enabled and the local Ollama call fails (refused connection,
 timeout, bad response, dimension mismatch), the pipeline falls back to the
 lexical scorer unless `embedding.fallbackToLexical` is false, in which case it
-returns no match. Failures never throw to the caller. The lexical ambiguity
-margin is always enforced; `llm.enabled` only adds the tie-breaker. In the
-embedding medium tier, when `llm.enabled` is true and at least two candidates
-reach `embedding.mediumThreshold`, the LLM tie-breaker may pick among the top
-three before falling back to the top embedding match.
+returns no match. Failures never throw to the caller. When embedding is enabled
+and returns `none` (no skill clears the medium threshold), it also falls back to
+the lexical scorer unless `fallbackToLexical` is false, in which case it returns
+no match. The lexical ambiguity margin is always enforced; `llm.enabled` only
+adds the tie-breaker. In the embedding medium tier, `fallbackToLexical` prefers
+an unambiguous lexical winner (confidence `high`) over the embedding pick; if
+the lexical result is ambiguous or disabled, the existing medium flow applies.
+When `llm.enabled` is true and at least two candidates reach
+`embedding.mediumThreshold`, the LLM tie-breaker may pick among the top three
+before falling back to the top embedding match.
+
+## Host scoping
+
+`host: "opencode"` (passed by the OpenCode adapter and the CLI `--host` flag)
+excludes `.gemini/*` global skill subdirs and `pluginSkillRoots()`, so OpenCode
+never discovers Antigravity plugin skills or emits `<auto_switch_plugin>` blocks.
+`discoverSkills` keeps `.agents/skills`, `.config/opencode/skills`,
+`.opencode/skills`, `.claude/skills`, project roots, and `extraSkillDirs`. The
+embedding vector cache file is host-suffixed (`embeddings-<hash>-opencode.json`)
+for non-default hosts so caches never cross hosts. Default, empty, and
+`"antigravity"` hosts retain the legacy discovery roots and the exact
+`embeddings-<hash>.json` cache filename.
 
 ## Plugin switcher (Antigravity)
 

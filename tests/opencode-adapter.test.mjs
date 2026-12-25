@@ -215,3 +215,163 @@ test("opencode adapter prepends medium hint without attaching skill", async () =
     await new Promise((resolve) => server.close(resolve))
   }
 })
+
+function writeSkill(root, id, description, body = `Body for ${id}`) {
+  const dir = path.join(root, id)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(
+    path.join(dir, "SKILL.md"),
+    `---\nname: ${id}\ndescription: ${description}\ntriggers:\n  - bikin banner\n---\n\n${body}\n`,
+  )
+}
+
+test("opencode adapter ignores antigravity plugin and .gemini skills", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "skills-auto-oc-host-"))
+  const pluginDir = path.join(root, ".gemini", "config", "plugins", "alpha")
+  writeSkill(path.join(pluginDir, "skills"), "alpha-skill", "Alpha plugin skill for banners")
+  fs.writeFileSync(path.join(pluginDir, "mcp.json"), "{}")
+  writeSkill(path.join(root, ".gemini", "antigravity", "skills"), "gemini-skill", "Gemini global skill for banners")
+  fs.mkdirSync(path.join(root, ".gemini", "config"), { recursive: true })
+  fs.writeFileSync(
+    path.join(root, ".gemini", "config", "config.json"),
+    JSON.stringify({ plugins: { alpha: { enabled: false } } }),
+  )
+  const configFile = writeConfig(root, {
+    stateDir: path.join(root, "state"),
+    switcher: { enabled: true },
+    llm: { enabled: false },
+    embedding: { enabled: false },
+  })
+  await withFixtureEnv(root, configFile, async () => {
+    const { ctx, hooks } = setupContext(root, [])
+    await plugin.setup(ctx)
+    const event = { sessionID: "oc-host-1", prompt: { text: "bikin banner promosi" } }
+    await hooks.prompt(event)
+    assert.equal(event.prompt.text, "bikin banner promosi")
+    assert.equal(event.prompt.skills, undefined)
+  })
+})
+
+test("opencode adapter warns once per setup when ctx.skill.list fails", async () => {
+  const root = makeFixture()
+  const configFile = writeConfig(root, {
+    stateDir: path.join(root, "state"),
+    llm: { enabled: false },
+    embedding: { enabled: false },
+  })
+  const warns = []
+  const origWarn = console.warn
+  console.warn = (...args) => warns.push(args.join(" "))
+  try {
+    await withFixtureEnv(root, configFile, async () => {
+      const makeCtx = (skill) => {
+        const hooks = {}
+        return {
+          hooks,
+          ctx: {
+            location: { directory: root },
+            ...(skill ? { skill } : {}),
+            session: { hook: async (name, fn) => { hooks[name] = fn } },
+          },
+        }
+      }
+      const failing = { list: async () => { throw new Error("listing broke") } }
+      const first = makeCtx(failing)
+      await plugin.setup(first.ctx)
+      const eventOne = { sessionID: "oc-warn-1", prompt: { text: "bikin banner promosi satu" } }
+      await first.hooks.prompt(eventOne)
+      assert.equal(warns.length, 1)
+      assert.match(warns[0], /ctx\.skill\.list failed: listing broke/)
+      assert.match(eventOne.prompt.text, /^<auto_selected_skill name="banner-design"/)
+
+      const eventTwo = { sessionID: "oc-warn-2", prompt: { text: "bikin banner promosi dua" } }
+      await first.hooks.prompt(eventTwo)
+      assert.equal(warns.length, 1)
+
+      const second = makeCtx(failing)
+      await plugin.setup(second.ctx)
+      const eventThree = { sessionID: "oc-warn-3", prompt: { text: "bikin banner promosi tiga" } }
+      await second.hooks.prompt(eventThree)
+      assert.equal(warns.length, 2)
+
+      const noSkill = makeCtx(null)
+      await plugin.setup(noSkill.ctx)
+      const eventFour = { sessionID: "oc-warn-4", prompt: { text: "bikin banner promosi empat" } }
+      await noSkill.hooks.prompt(eventFour)
+      assert.equal(warns.length, 2)
+      assert.match(eventFour.prompt.text, /^<auto_selected_skill name="banner-design"/)
+    })
+  } finally {
+    console.warn = origWarn
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("opencode adapter prepends medium hint to text mutated while routing", async () => {
+  const root = makeFixture()
+  const promptText = "promosi instagram"
+  const skillVector = [0.55, Math.sqrt(1 - 0.55 * 0.55)]
+  const eventRef = { value: null }
+  const server = http.createServer((req, res) => {
+    let raw = ""
+    req.on("data", (chunk) => {
+      raw += chunk
+    })
+    req.on("end", () => {
+      if (eventRef.value) eventRef.value.prompt.text = "MUTATED-DURING-EMBED"
+      const body = raw ? JSON.parse(raw) : {}
+      const inputs = Array.isArray(body.input) ? body.input : [body.input]
+      const embeddings = inputs.map((text) => (text === promptText ? [1, 0] : skillVector))
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ embeddings }))
+    })
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+  const configFile = writeConfig(root, {
+    stateDir: path.join(root, "state"),
+    embedding: { enabled: true, baseUrl, model: "test-embed", cacheDir: path.join(root, "cache") },
+  })
+  try {
+    await withFixtureEnv(root, configFile, async () => {
+      const { ctx, hooks } = setupContext(root, ["banner-design"])
+      await plugin.setup(ctx)
+      const event = { sessionID: "oc-6", prompt: { text: promptText } }
+      eventRef.value = event
+      await hooks.prompt(event)
+      assert.match(event.prompt.text, /^<suggested_skill name="banner-design"/)
+      assert.ok(event.prompt.text.endsWith("MUTATED-DURING-EMBED"), event.prompt.text)
+    })
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("opencode adapter prepends high injection to text mutated while listing skills", async () => {
+  const root = makeFixture()
+  const configFile = writeConfig(root, {
+    stateDir: path.join(root, "state"),
+    llm: { enabled: false },
+    embedding: { enabled: false },
+  })
+  await withFixtureEnv(root, configFile, async () => {
+    const hooks = {}
+    const event = { sessionID: "oc-7", prompt: { text: "bikin banner promosi" } }
+    const ctx = {
+      location: { directory: root },
+      skill: {
+        list: async () => {
+          event.prompt.text = "MUTATED-DURING-LIST"
+          return { data: [] }
+        },
+      },
+      session: { hook: async (name, fn) => { hooks[name] = fn } },
+    }
+    await plugin.setup(ctx)
+    await hooks.prompt(event)
+    assert.match(event.prompt.text, /^<auto_selected_skill name="banner-design"/)
+    assert.ok(event.prompt.text.endsWith("MUTATED-DURING-LIST"), event.prompt.text)
+  })
+})

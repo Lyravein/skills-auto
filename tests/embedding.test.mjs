@@ -449,6 +449,25 @@ test("cache directory honors SKILLS_AUTO_CACHE_DIR", () => {
   assert.equal(withHome, path.join("/tmp/fake-home", ".cache", "skills-auto", suffix));
 });
 
+test("vectorCachePath suffixes a sanitized host except default and antigravity", () => {
+  const hash = sha256Hex(MODEL).slice(0, 16);
+  const embedding = embeddingConfig({ cacheDir: "/tmp/cache-config" });
+  assert.equal(
+    vectorCachePath({ embedding, env: {}, host: "opencode" }),
+    path.join("/tmp/cache-config", `embeddings-${hash}-opencode.json`),
+  );
+  assert.equal(
+    vectorCachePath({ embedding, env: {}, host: "Open Code/Weird!" }),
+    path.join("/tmp/cache-config", `embeddings-${hash}-opencodeweird.json`),
+  );
+  for (const host of ["", "default", "antigravity"]) {
+    assert.equal(
+      vectorCachePath({ embedding, env: {}, host }),
+      path.join("/tmp/cache-config", `embeddings-${hash}.json`),
+    );
+  }
+});
+
 test("embedTexts validates response shape and reports transport failures", async () => {
   const cacheDir = makeTempDir();
   let running = null;

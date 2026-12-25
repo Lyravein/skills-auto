@@ -47,6 +47,27 @@ export {
 } from "../lib/usage.mjs"
 export { buildSessionStartMessage } from "../lib/session-start.mjs"
 
+function evaluateLexical(promptText, skills, cfg) {
+  const minLexicalMatches = Number.isFinite(cfg.minLexicalMatches) ? cfg.minLexicalMatches : DEFAULT_CONFIG.minLexicalMatches
+  const threshold = Number.isFinite(cfg.threshold) ? cfg.threshold : DEFAULT_CONFIG.threshold
+  const margin = Number.isFinite(cfg.margin) ? cfg.margin : DEFAULT_CONFIG.margin
+  const scored = scoreSkills(promptText, buildIndex(skills), { minLexicalMatches })
+  const candidates = scored.filter((entry) => entry.score >= threshold)
+  const winner = candidates[0] ?? null
+  const ambiguous = candidates.length > 1 && candidates[1].score * margin > winner.score
+  return { scored, candidates, winner, ambiguous }
+}
+
+function pickLexicalSkills(candidates, winner, state, maxSkills) {
+  const picked = [winner.skill]
+  for (const entry of candidates.slice(1)) {
+    if (picked.length >= maxSkills) break
+    if (state.injected[entry.skill.id]) continue
+    picked.push(entry.skill)
+  }
+  return picked
+}
+
 export async function route({
   prompt = "",
   cwd = process.cwd(),
@@ -60,6 +81,7 @@ export async function route({
   stateDir = null,
   maxChars = null,
   debug = false,
+  host = "",
 } = {}) {
   const cfg = config ?? loadConfig()
   const dir = stateDir || process.env.SKILLS_AUTO_STATE_DIR || cfg.stateDir || path.join(os.tmpdir(), "skills-auto")
@@ -102,7 +124,7 @@ export async function route({
   if (state.lastPromptHash === hash) return done("skip", "none")
   if (isChitchat(promptText)) return done("skip", "none")
 
-  const skills = discoverSkills({ cwd, home, config: cfg, includeGlobal, extraSkillDirs })
+  const skills = discoverSkills({ cwd, home, config: cfg, includeGlobal, extraSkillDirs, host })
   skillCount = skills.length
   const maxSkills = Math.max(1, cfg.maxSkills ?? 1)
 
@@ -135,59 +157,65 @@ export async function route({
   }
 
   const embedding = cfg.embedding ?? {}
+  const allowLexical = embedding.fallbackToLexical ?? DEFAULT_CONFIG.embedding.fallbackToLexical
   if (embedding.enabled) {
-    const result = await scoreEmbedding({ prompt: promptText, skills, embedding })
+    const result = await scoreEmbedding({ prompt: promptText, skills, embedding, host })
     if (result.ok) {
       const ranked = Array.isArray(result.ranked) ? result.ranked : []
       const confidence = result.confidence ?? "none"
       const top = ranked[0]
-      if (!top || confidence === "none") return done("embedding", "none", [], "", ranked)
-      if (state.injected[top.skill.id]) return done("embedding", "none", [], "", ranked)
-      const floor = confidence === "high"
-        ? (Number.isFinite(embedding.highThreshold) ? embedding.highThreshold : DEFAULT_CONFIG.embedding.highThreshold)
-        : (Number.isFinite(embedding.mediumThreshold) ? embedding.mediumThreshold : DEFAULT_CONFIG.embedding.mediumThreshold)
-      const picked = [top.skill]
-      for (const entry of ranked.slice(1)) {
-        if (picked.length >= maxSkills) break
-        if (Number.isFinite(floor) && entry.score < floor) continue
-        if (state.injected[entry.skill.id]) continue
-        picked.push(entry.skill)
-      }
-      // Close-margin medium tier: ask the optional LLM tie-breaker before
-      // falling back to the embedding pick.
-      if (confidence === "medium" && cfg.llm?.enabled) {
-        const mediumFloor = Number.isFinite(embedding.mediumThreshold)
-          ? embedding.mediumThreshold
-          : DEFAULT_CONFIG.embedding.mediumThreshold
-        const mediumCandidates = ranked
-          .filter((entry) => entry.score >= mediumFloor)
-          .slice(0, 3)
-        if (mediumCandidates.length >= 2) {
-          const choice = await llmRoute({ prompt: promptText, candidates: mediumCandidates, llm: cfg.llm })
-          if (choice?.skill && !state.injected[choice.skill.id]) {
-            return emit([choice.skill], "embedding", "medium", ranked)
+      if (!top || confidence === "none") {
+        if (!allowLexical) return done("embedding", "none", [], "", ranked)
+      } else {
+        // Medium tier prefers an unambiguous lexical winner over the embedding pick.
+        if (confidence === "medium" && allowLexical) {
+          const lexical = evaluateLexical(promptText, skills, cfg)
+          if (lexical.winner && !lexical.ambiguous) {
+            if (state.injected[lexical.winner.skill.id]) return done("lexical", "none", [], "", lexical.scored)
+            const pickedLexical = pickLexicalSkills(lexical.candidates, lexical.winner, state, maxSkills)
+            return emit(pickedLexical, "lexical", "high", lexical.scored)
           }
         }
+        if (state.injected[top.skill.id]) return done("embedding", "none", [], "", ranked)
+        const floor = confidence === "high"
+          ? (Number.isFinite(embedding.highThreshold) ? embedding.highThreshold : DEFAULT_CONFIG.embedding.highThreshold)
+          : (Number.isFinite(embedding.mediumThreshold) ? embedding.mediumThreshold : DEFAULT_CONFIG.embedding.mediumThreshold)
+        const picked = [top.skill]
+        for (const entry of ranked.slice(1)) {
+          if (picked.length >= maxSkills) break
+          if (Number.isFinite(floor) && entry.score < floor) continue
+          if (state.injected[entry.skill.id]) continue
+          picked.push(entry.skill)
+        }
+        // Close-margin medium tier: ask the optional LLM tie-breaker before
+        // falling back to the embedding pick.
+        if (confidence === "medium" && cfg.llm?.enabled) {
+          const mediumFloor = Number.isFinite(embedding.mediumThreshold)
+            ? embedding.mediumThreshold
+            : DEFAULT_CONFIG.embedding.mediumThreshold
+          const mediumCandidates = ranked
+            .filter((entry) => entry.score >= mediumFloor)
+            .slice(0, 3)
+          if (mediumCandidates.length >= 2) {
+            const choice = await llmRoute({ prompt: promptText, candidates: mediumCandidates, llm: cfg.llm })
+            if (choice?.skill && !state.injected[choice.skill.id]) {
+              return emit([choice.skill], "embedding", "medium", ranked)
+            }
+          }
+        }
+        return emit(picked, "embedding", confidence, ranked)
       }
-      return emit(picked, "embedding", confidence, ranked)
-    }
-    if (!embedding.fallbackToLexical) return done("embedding", "none")
+    } else if (!allowLexical) return done("embedding", "none")
   }
 
   // Layer 2: lexical scorer, the default and the embedding fallback.
-  const scored = scoreSkills(promptText, buildIndex(skills), {
-    minLexicalMatches: cfg.minLexicalMatches ?? 2,
-  })
-  const threshold = Number.isFinite(cfg.threshold) ? cfg.threshold : DEFAULT_CONFIG.threshold
-  const candidates = scored.filter((entry) => entry.score >= threshold)
-  if (!candidates.length) return done("lexical", "none", [], "", scored)
+  const lexical = evaluateLexical(promptText, skills, cfg)
+  const { scored, candidates, winner, ambiguous } = lexical
+  if (!winner) return done("lexical", "none", [], "", scored)
 
   // Winner-first dedupe: the top ranked skill is final before any tier check.
-  const winner = candidates[0]
   if (state.injected[winner.skill.id]) return done("lexical", "none", [], "", scored)
 
-  const margin = Number.isFinite(cfg.margin) ? cfg.margin : DEFAULT_CONFIG.margin
-  const ambiguous = candidates.length > 1 && candidates[1].score * margin > winner.score
   let picked = [winner.skill]
   if (ambiguous) {
     if (!cfg.llm?.enabled) return done("lexical", "none", [], "", scored)
@@ -196,11 +224,7 @@ export async function route({
     if (state.injected[choice.skill.id]) return done("lexical", "none", [], "", scored)
     picked = [choice.skill]
   } else if (maxSkills > 1) {
-    for (const entry of candidates.slice(1)) {
-      if (picked.length >= maxSkills) break
-      if (state.injected[entry.skill.id]) continue
-      picked.push(entry.skill)
-    }
+    picked = pickLexicalSkills(candidates, winner, state, maxSkills)
   }
   return emit(picked, "lexical", "high", scored)
 }
@@ -245,6 +269,7 @@ export async function routeFromStdin({
   home = os.homedir(),
   promptFields = ["prompt", "text", "lastUserInput"],
   sessionFields = ["session_id", "sessionID", "sessionId", "conversationId"],
+  host = "",
 } = {}) {
   let input = {}
   try {
@@ -296,6 +321,7 @@ export async function routeFromStdin({
     format,
     home,
     config,
+    host,
     debug: process.env.SKILLS_AUTO_DEBUG === "1",
   })
   if (result.output) process.stdout.write(result.output)
@@ -305,6 +331,16 @@ export async function routeFromStdin({
 async function main() {
   const argv = parseArgv(process.argv.slice(2))
   const command = argv._[0] || "route"
+  const allowedHosts = ["opencode", "antigravity", "default"]
+  if (argv.host !== undefined && argv.host !== false) {
+    if (argv.host === true || !allowedHosts.includes(argv.host)) {
+      const detail = argv.host === true ? "requires a value" : `invalid value "${argv.host}"`
+      process.stderr.write(`skills-route: --host ${detail}; allowed: ${allowedHosts.join(", ")}\n`)
+      process.exitCode = 2
+      return
+    }
+  }
+  const host = argv.host ?? ""
 
   if (command === "list") {
     const config = loadConfig()
@@ -312,6 +348,7 @@ async function main() {
       cwd: argv.cwd || process.cwd(),
       config,
       includeGlobal: !argv["no-global"],
+      host,
     })
     for (const s of skills) {
       process.stdout.write(`${s.id}\t${s.name}\t${s.description.slice(0, 100)}\n`)
@@ -332,7 +369,7 @@ async function main() {
   if (command === "route") {
     const format = argv.format || "text"
     if (argv.stdin) {
-      await routeFromStdin({ format })
+      await routeFromStdin({ format, host })
       return
     }
     let prompt = typeof argv.prompt === "string" ? argv.prompt : ""
@@ -361,6 +398,7 @@ async function main() {
       stateDir: typeof argv["state-dir"] === "string" ? argv["state-dir"] : null,
       maxChars: argv["max-chars"] ? Number(argv["max-chars"]) : null,
       debug: Boolean(argv.debug) || process.env.SKILLS_AUTO_DEBUG === "1",
+      host,
     })
     if (result.output) process.stdout.write(result.output)
     return

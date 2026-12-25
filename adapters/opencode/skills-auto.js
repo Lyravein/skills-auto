@@ -41,12 +41,14 @@ function loadCore() {
   return corePromise
 }
 
-async function knownSkillIds(ctx) {
+async function knownSkillIds(ctx, onError) {
+  if (typeof ctx?.skill?.list !== "function") return new Set()
   try {
-    const listed = await ctx?.skill?.list?.()
+    const listed = await ctx.skill.list()
     const data = Array.isArray(listed) ? listed : (listed?.data ?? [])
     return new Set(data.map((s) => String(s?.id ?? "")))
-  } catch {
+  } catch (err) {
+    onError?.(err)
     return new Set()
   }
 }
@@ -57,7 +59,12 @@ const SkillsAutoPlugin = {
   async setup(ctx) {
     const { route, buildInjection, loadConfig } = await loadCore()
     const cwd = ctx?.location?.directory || process.cwd()
-
+    let warnedSkillList = false
+    const onError = (err) => {
+      if (warnedSkillList) return
+      warnedSkillList = true
+      console.warn(`[skills-auto] ctx.skill.list failed: ${err?.message ?? String(err)}`)
+    }
     await ctx?.session?.hook?.("prompt", async (event) => {
       const prompt = event?.prompt?.text ?? ""
       if (!prompt.trim()) return
@@ -69,6 +76,7 @@ const SkillsAutoPlugin = {
           cwd,
           sessionId: String(event?.sessionID ?? ""),
           format: "json",
+          host: "opencode",
         })
       } catch {
         return
@@ -78,7 +86,8 @@ const SkillsAutoPlugin = {
       // Medium confidence is a hint only: prepend the hint text and never
       // attach hint-only skills to event.prompt.skills.
       if (result.confidence === "medium") {
-        event.prompt.text = `${result.injection}\n\n${prompt}`
+        const current = event?.prompt?.text ?? ""
+        event.prompt.text = current ? `${result.injection}\n\n${current}` : result.injection
         return
       }
 
@@ -89,7 +98,7 @@ const SkillsAutoPlugin = {
           : []
       if (!chosen.length) return
 
-      const known = await knownSkillIds(ctx)
+      const known = await knownSkillIds(ctx, onError)
       const unknown = []
       for (const skill of chosen) {
         const id = String(skill?.id ?? "")
@@ -104,7 +113,10 @@ const SkillsAutoPlugin = {
       }
       if (!unknown.length) return
       const injection = buildInjection(unknown, { maxChars: loadConfig().maxInjectChars, confidence: "high" })
-      if (injection) event.prompt.text = `${injection}\n\n${prompt}`
+      if (injection) {
+        const current = event?.prompt?.text ?? ""
+        event.prompt.text = current ? `${injection}\n\n${current}` : injection
+      }
     })
   },
 }
