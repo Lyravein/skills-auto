@@ -30,13 +30,26 @@ test("disabled enable-subagent emits auto_switch_plugin not skill body", () => {
   assert.equal(out.includes(BODY_MARKER), false)
 })
 
-test("disabled enable-subagent medium confidence still emits activation block", () => {
+test("disabled enable-subagent medium confidence emits non-actionable hint", () => {
   const out = buildInjection(switchSkill(), { confidence: "medium" })
-  assert.ok(out.includes("<auto_switch_plugin"))
-  assert.ok(out.includes('confidence="medium"'))
-  assert.ok(out.includes("</auto_switch_plugin>"))
-  assert.equal(out.includes("<suggested_skill"), false)
+  assert.ok(out.includes("<suggested_skill"), out)
+  assert.ok(out.includes('plugin="alpha"'), out)
+  assert.ok(out.includes('id="alpha-skill"'), out)
+  assert.ok(out.includes('path="/x/SKILL.md"'), out)
+  assert.ok(out.includes('mode="enable-subagent"'), out)
+  assert.ok(out.includes('confidence="medium"'), out)
+  assert.ok(out.includes("</suggested_skill>"), out)
+  assert.ok(out.includes("Ignore this hint if it is not relevant"), out)
+  assert.ok(out.includes("do not enable the plugin based on this hint alone"), out)
+  assert.equal(out.includes("<auto_switch_plugin"), false)
+  assert.equal(out.includes("agy plugin enable"), false)
+  assert.equal(out.includes("BypassSandbox"), false)
+  assert.equal(out.replaceAll('mode="enable-subagent"', "").includes("subagent"), false)
+  assert.equal(out.includes("Delegate"), false)
   assert.equal(out.includes(BODY_MARKER), false)
+
+  const evil = switchSkill({ plugin: { name: 'evil"name', enabled: false, mode: "enable-subagent" } })
+  assert.equal(buildInjection(evil, { confidence: "medium" }), "")
 })
 
 test("disabled direct-read injects full body at high confidence", () => {

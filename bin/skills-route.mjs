@@ -176,6 +176,7 @@ async function runRoute({
     const injection = measure('injection', () => buildInjection(picked, { maxChars: budget, confidence }))
     if (!injection) return skip('empty-injection', layer, scores)
     for (const skill of picked) {
+      if (confidence === "medium") continue
       if (skill.plugin?.enabled !== false || skill.plugin?.mode !== "enable-subagent") continue
       try {
         recordOnDemand(resolveDataDir({ config: cfg, home }), skill.plugin.name)

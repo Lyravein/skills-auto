@@ -192,9 +192,11 @@ Enable it in `config.json`:
 ```
 
 - `PreInvocation` routes as usual. Disabled direct-read skills inject `SKILL.md` at prompt time with zero
-  permanent context. Disabled enable-subagent skills emit an `<auto_switch_plugin>` block that tells the agent
-  to run `agy plugin enable <plugin> (BypassSandbox)` and delegate to a fresh `self` subagent. Each such emission
-  records the plugin in `trackedOnDemand`.
+  permanent context. Disabled enable-subagent skills at high confidence or exact match emit an
+  `<auto_switch_plugin>` block that tells the agent to run `agy plugin enable <plugin> (BypassSandbox)` and
+  delegate to a fresh `self` subagent, and record the plugin in `trackedOnDemand`. At medium confidence they emit
+  a non-actionable `<suggested_skill>` hint (ignore if irrelevant, do not enable the plugin from the hint alone)
+  and do not record `trackedOnDemand`.
 - `Stop` reads new transcript bytes from a stored cursor and records plugin tool usage in `usage.json`. It always
   writes `{}` and never disables anything on its own.
 - `SessionStart` resets session state, then (when `switcher.enabled` is true) emits alerts for idle-disabled

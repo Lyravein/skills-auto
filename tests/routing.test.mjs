@@ -991,6 +991,79 @@ test("disabled enable-subagent emission records trackedOnDemand", async () => {
   }
 })
 
+test("disabled enable-subagent medium embedding hit emits a non-actionable hint without tracking", async () => {
+  const { root, skillsDir } = makeFixture()
+  const home = path.join(root, "home")
+  const dataDir = path.join(root, "data")
+  const plugins = path.join(home, ".gemini", "config", "plugins")
+  const BODY = "GAMMA_BODY_MARKER"
+  let running = null
+  try {
+    writeFileTree(
+      path.join(home, ".gemini", "config", "config.json"),
+      JSON.stringify({ plugins: { gamma: { enabled: false } } }),
+    )
+    writeFileTree(
+      path.join(plugins, "gamma", "skills", "gamma-skill", "SKILL.md"),
+      `---\nname: gamma-skill\ndescription: Gamma release checklist for deployments\n---\n\n${BODY}\n`,
+    )
+    writeFileTree(path.join(plugins, "gamma", "mcp.json"), "{}")
+    writeFileTree(
+      path.join(skillsDir, "delta-skill", "SKILL.md"),
+      "---\nname: delta-skill\ndescription: Delta expense review notes\n---\n\nDelta body.\n",
+    )
+    const promptVector = [0.58, 0.54, Math.sqrt(1 - 0.58 * 0.58 - 0.54 * 0.54), 0]
+    running = await startServer((body, req, res) => {
+      const inputs = Array.isArray(body?.input) ? body.input : [body?.input]
+      const embeddings = inputs.map((text) => {
+        const value = String(text)
+        if (value.startsWith("gamma-skill\n")) return [1, 0, 0, 0]
+        if (value.startsWith("delta-skill\n")) return [0, 1, 0, 0]
+        if (value === "summarize quarterly greenhouse metrics") return promptVector
+        return [0, 0, 0, 1]
+      })
+      sendJson(res, 200, { model: body?.model, embeddings })
+    })
+    const config = routingConfig(root, {
+      switcher: { enabled: true, dataDir },
+      embedding: {
+        enabled: true,
+        baseUrl: running.url,
+        cacheDir: path.join(root, "cache"),
+        highThreshold: 0.62,
+        mediumThreshold: 0.5,
+        margin: 0.06,
+        mediumMargin: 0.03,
+      },
+    })
+    const result = await core.route({
+      prompt: "summarize quarterly greenhouse metrics",
+      cwd: root,
+      home,
+      sessionId: "gamma-medium-1",
+      format: "json",
+      config,
+      includeGlobal: true,
+    })
+    assert.equal(result.confidence, "medium")
+    assert.equal(result.skill?.id, "gamma-skill")
+    assert.ok(result.injection.includes("<suggested_skill"), result.injection)
+    assert.ok(result.injection.includes('plugin="gamma"'), result.injection)
+    assert.ok(result.injection.includes('mode="enable-subagent"'), result.injection)
+    assert.ok(result.injection.includes('confidence="medium"'), result.injection)
+    assert.equal(result.injection.includes("<auto_switch_plugin"), false)
+    assert.equal(result.injection.includes("agy plugin enable"), false)
+    assert.equal(result.injection.includes("BypassSandbox"), false)
+    assert.equal(result.injection.replaceAll('mode="enable-subagent"', "").includes("subagent"), false)
+    assert.equal(result.injection.includes("Delegate"), false)
+    assert.equal(result.injection.includes(BODY), false)
+    assert.equal(fs.existsSync(path.join(dataDir, "usage.json")), false)
+  } finally {
+    await closeServer(running?.server)
+    cleanup(root)
+  }
+})
+
 test("routeFromStdin SessionStart emits switcher alert on antigravity", async () => {
   const f = makeSwitcherFixture()
   const prevConfig = process.env.SKILLS_AUTO_CONFIG

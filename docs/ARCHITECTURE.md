@@ -82,8 +82,10 @@ PreInvocation (Antigravity)
   -> route prompt against enabled and disabled plugin skills
        -> enabled skill: normal injection
        -> disabled direct-read skill: inject SKILL.md body at prompt time
-       -> disabled enable-subagent skill: emit <auto_switch_plugin> activation block
-            and call recordOnDemand in usage.json
+       -> disabled enable-subagent skill, high confidence or exact match:
+            emit <auto_switch_plugin> activation block and call recordOnDemand in usage.json
+       -> disabled enable-subagent skill, medium confidence:
+            emit non-actionable <suggested_skill> hint, no recordOnDemand
        -> write formatOutput("antigravity", ...)
 
 Stop (Antigravity)
