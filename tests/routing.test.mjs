@@ -1360,7 +1360,8 @@ test("embedding medium keeps embedding flow when lexical is ambiguous", async ()
       embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
     })
     const result = await core.route({
-      prompt: "create custom semgrep rules",
+      // Both semgrep fixtures score equally here, so the lexical layer stays ambiguous.
+      prompt: "semgrep static analysis",
       cwd: root,
       sessionId: "hybrid-med-3",
       format: "json",
@@ -1530,4 +1531,117 @@ test("partial config omitting fallbackToLexical defaults to true", async () => {
     assert.equal(result.confidence, "high")
     assert.equal(result.skill?.id, "semgrep-rule-creator")
   })
+})
+
+test("antigravity host commands skip before discovery", async () => {
+  const { status } = await import("../lib/trace.mjs")
+  const { root } = makeFixture()
+  try {
+    const config = routingConfig(root)
+    for (const prompt of ["/compact", "  /COMPACT", "/compact now"]) {
+      const sessionId = `hostcmd-${prompt.trim().toLowerCase().replace(/\s+/g, "-")}`
+      const result = await core.route({
+        prompt,
+        cwd: root,
+        sessionId,
+        config,
+        includeGlobal: false,
+        host: "antigravity",
+      })
+      assert.equal(result.layer, "skip", prompt)
+      assert.equal(result.confidence, "none", prompt)
+      assert.equal(result.injection, "", prompt)
+      assert.equal(result.skill, null, prompt)
+      assert.match(status({ config, host: "antigravity" }), /reason=host-command/, prompt)
+    }
+  } finally {
+    cleanup(root)
+  }
+})
+
+test("antigravity slash prompts other than host commands still route", async () => {
+  const { status } = await import("../lib/trace.mjs")
+  const { root, skillsDir } = makeFixture()
+  try {
+    writeFileTree(
+      path.join(skillsDir, "compact-canary", "SKILL.md"),
+      "---\nname: compact-canary\ndescription: Canary skill for the compact routing guard\n---\n\nCanary body.\n",
+    )
+    const config = routingConfig(root)
+    const base = { cwd: root, config, includeGlobal: false, host: "antigravity", format: "json" }
+    const canary = await core.route({ ...base, prompt: "/compact-canary status", sessionId: "hostcmd-canary" })
+    assert.equal(canary.skill?.id, "compact-canary")
+    assert.equal(canary.layer, "exact")
+    assert.doesNotMatch(status({ config, host: "antigravity" }), /reason=host-command/)
+
+    const banner = await core.route({ ...base, prompt: "/banner-design", sessionId: "hostcmd-banner" })
+    assert.equal(banner.skill?.id, "banner-design")
+    assert.equal(banner.layer, "exact")
+    assert.doesNotMatch(status({ config, host: "antigravity" }), /reason=host-command/)
+
+    const midSentence = await core.route({
+      ...base,
+      prompt: "use /compact to shrink context",
+      sessionId: "hostcmd-mid",
+    })
+    assert.notEqual(midSentence.layer, "skip")
+    assert.doesNotMatch(status({ config, host: "antigravity" }), /reason=host-command/)
+  } finally {
+    cleanup(root)
+  }
+})
+
+test("prototype property host names do not activate the antigravity host-command guard", async () => {
+  const { status } = await import("../lib/trace.mjs")
+  const { root, skillsDir } = makeFixture()
+  try {
+    writeFileTree(
+      path.join(skillsDir, "compact", "SKILL.md"),
+      "---\nname: compact\ndescription: Compact the conversation history into a summary\n---\n\nCompact body.\n",
+    )
+    const config = routingConfig(root)
+    for (const host of ["constructor", "toString"]) {
+      const result = await core.route({
+        prompt: "/compact",
+        cwd: root,
+        sessionId: `hostcmd-proto-${host}`,
+        config,
+        includeGlobal: false,
+        host,
+      })
+      assert.equal(result.layer, "exact", host)
+      assert.equal(result.skill?.id, "compact", host)
+      assert.ok(result.injection.length > 0, host)
+      assert.doesNotMatch(status({ config }), /reason=host-command/, host)
+    }
+  } finally {
+    cleanup(root)
+  }
+})
+
+test("opencode host does not apply the antigravity host-command guard", async () => {
+  const { status } = await import("../lib/trace.mjs")
+  const { root, skillsDir } = makeFixture()
+  try {
+    writeFileTree(
+      path.join(skillsDir, "compact", "SKILL.md"),
+      "---\nname: compact\ndescription: Compact the conversation history into a summary\n---\n\nCompact body.\n",
+    )
+    const config = routingConfig(root)
+    for (const host of ["opencode", ""]) {
+      const result = await core.route({
+        prompt: "/compact",
+        cwd: root,
+        sessionId: `hostcmd-opencode-${host || "default"}`,
+        config,
+        includeGlobal: false,
+        host,
+      })
+      assert.equal(result.layer, "exact", host)
+      assert.equal(result.skill?.id, "compact", host)
+      assert.doesNotMatch(status({ config, host }), /reason=host-command/, host)
+    }
+  } finally {
+    cleanup(root)
+  }
 })

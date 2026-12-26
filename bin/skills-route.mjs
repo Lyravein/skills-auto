@@ -49,6 +49,17 @@ export { buildSessionStartMessage } from "../lib/session-start.mjs"
 
 import { decision, status } from "../lib/trace.mjs"
 
+const HOST_COMMANDS = new Map([
+  ["antigravity", new Set(["compact"])],
+])
+
+function isHostCommand(promptText, host) {
+  const commands = HOST_COMMANDS.get(host)
+  if (!commands) return false
+  const match = /^\s*\/([a-z0-9][a-z0-9-]*)(?:\s|$)/i.exec(promptText)
+  return Boolean(match && commands.has(match[1].toLowerCase()))
+}
+
 function evaluateLexical(promptText, skills, cfg, measure) {
   const minLexicalMatches = Number.isFinite(cfg.minLexicalMatches) ? cfg.minLexicalMatches : DEFAULT_CONFIG.minLexicalMatches
   const threshold = Number.isFinite(cfg.threshold) ? cfg.threshold : DEFAULT_CONFIG.threshold
@@ -152,6 +163,7 @@ async function runRoute({
 
   if (state.lastPromptHash === hash) return skip('repeated-prompt')
   if (isChitchat(promptText)) return skip('chitchat')
+  if (isHostCommand(promptText, host)) return skip('host-command')
 
   const skills = measure('discovery', () => discoverSkills({ cwd, home, config: cfg, includeGlobal, extraSkillDirs, host }))
   record.skillCount = skills.length

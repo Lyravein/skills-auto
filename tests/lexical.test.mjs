@@ -167,3 +167,15 @@ test("scoreSkills preserves return shape and sort", () => {
   assert.equal(scored[0].score, scored[1].score)
   assert.deepEqual([...scored[0].matched].sort(), ["banner", "design"])
 })
+
+test("single-word generic skill names cannot reach minLexicalMatches via the name bonus", () => {
+  const skill = makeSkill({
+    id: "status",
+    name: "status",
+    description: "Show whether Mem0 memory is working in this repository",
+  })
+  const index = buildIndex([skill])
+  assert.equal(scoreSkills("cek status canary yang tadi", index)[0].score, 0)
+  assert.ok(scoreSkills("status memory", index)[0].score > 0)
+  assert.deepEqual(exactMatch([skill], "please use /status here"), { skill, kind: "id" })
+})
