@@ -32,6 +32,24 @@ test("tokenize keeps hyphen compounds and parts", () => {
   assert.equal(stem("banners"), "banner")
 })
 
+for (const prompt of ["hitung 17 ditambah 25", "berapa 17 kali 25", "tanggal 2026-12-25", "harga Rp 17.250", "17.25.12"]) {
+  test(`numeric overlap alone scores zero: ${prompt}`, () => {
+    const index = buildIndex([makeSkill({ description: "17 presets 25 charts 2026-12-25 250 models" })])
+    const [hit] = scoreSkills(prompt, index)
+    assert.equal(hit.score, 0)
+    assert.deepEqual(hit.matched, [])
+  })
+}
+
+test("version context supports a matching keyword and exact triggers bypass lexical scoring", () => {
+  const skill = makeSkill({ description: "postgres 17 model x25", triggers: ["17 25"] })
+  const index = buildIndex([skill])
+  assert.ok(scoreSkills("postgres 17", index)[0].score > 0)
+  assert.ok(scoreSkills("model x25", index)[0].score > 0)
+  assert.equal(scoreSkills("17 25", index)[0].score, 0)
+  assert.equal(exactMatch([skill], "17 25").kind, "trigger")
+})
+
 test("canonical stems eliminate double counting", () => {
   const skill = makeSkill({ id: "banner-design", name: "banner-design", description: "banners" })
   const scored = scoreSkills("banners", buildIndex([skill]))

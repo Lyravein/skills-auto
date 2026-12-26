@@ -34,7 +34,7 @@ match exactly only with one. The last prompt is chitchat: Layer 0 skips it, so s
 
 - **Offline lexical default, zero npm dependencies.** No model download, API key, or network call.
 - **Strict false-positive controls.** One canonical stem per token, whole-word boundaries for name and triggers, `minLexicalMatches=2`, and an enforced `margin=1.3` against the runner-up.
-- **Winner-first per-session dedupe.** An already injected skill returns no match instead of leaking the runner-up; `lastPromptHash` keeps a repeat prompt from being re-scored on every `PreInvocation`.
+- **Winner-first per-session dedupe.** An already emitted skill returns no match instead of leaking the runner-up. Antigravity also remembers misses so repeated `PreInvocation` calls skip discovery and scoring. A `resolver-failed` decision remains retryable.
 - **Tiered injection.** High confidence sends the full body, medium sends a 2-line hint, none sends 0 tokens.
 - **Discovery that handles real skill folders.** Symlinked folders with a cycle guard, flat `skills/<name>.md` files, and active Antigravity plugin skills.
 

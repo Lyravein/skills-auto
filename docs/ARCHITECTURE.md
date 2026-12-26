@@ -98,6 +98,10 @@ skills-route scan / npm run scan
 All switcher behavior is opt-in through `switcher.enabled` or the Antigravity
 native hooks. OpenCode and Claude Code outputs stay unchanged.
 
+Antigravity uses `injectSteps: [{ systemMessage: { systemMessage: text } }]` for skills and alerts. The host expects string values in metadata, so the hook omits metadata. `injected` records emission attempts only. SessionStart clears the session; compaction has no verified invalidation signal.
+
+Lexical scoring requires a matched term containing a letter. Numbers can support a matching keyword. Exact triggers run separately.
+
 ## State and cache locations
 
 - Session state: `<stateDir>/<sha256(sessionKey).slice(0, 16)>.json` with

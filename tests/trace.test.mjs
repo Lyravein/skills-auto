@@ -48,6 +48,26 @@ test("status distinguishes no match and unavailable lexical tie-breaker", async 
   assert.match(status(), /reason=resolver-failed/)
 })
 
+test("Antigravity retries an unreachable LLM and remembers explicit abstention", async (t) => {
+  const { stateDir, status } = setup(t)
+  const invoke = () => route({
+    host: "antigravity", stateDir, cwd: stateDir, includeGlobal: false,
+    extraSkillDirs: [path.resolve("eval/fixtures/skills")],
+    prompt: "banner commit documentation refactor",
+    config: { ...DEFAULT_CONFIG, margin: 100, threshold: 0.01, minLexicalMatches: 1,
+      llm: { enabled: true, model: "mock", baseUrl: "http://127.0.0.1:1" } },
+  })
+  for (let i = 0; i < 2; i++) {
+    await invoke()
+    assert.match(status(), /reason=resolver-failed[\s\S]*llm=failed/)
+  }
+  t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ message: { content: '{"skill":null}' } }] }))
+  await invoke()
+  assert.match(status(), /reason=ambiguous[\s\S]*llm=abstain/)
+  await invoke()
+  assert.match(status(), /reason=repeated-prompt/)
+})
+
 test("telemetry passes through malformed embedding rankings", async () => {
   const value = { ok: true, ranked: {} }
   assert.equal(await decision({}).resolve("embedding", () => value), value)
@@ -85,6 +105,37 @@ test("rapid decisions retain the latest 100 in order within a millisecond", (t) 
   const kept = fs.readdirSync(dir).map(file => JSON.parse(fs.readFileSync(path.join(dir, file))).selected[0])
   assert.deepEqual(new Set(kept), new Set(Array.from({ length: 100 }, (_, i) => `pick${i + 4}`)))
 })
+test("native Antigravity skips repeated misses before discovery and routes a changed task", (t) => {
+  const { stateDir } = setup(t)
+  const config = path.join(stateDir, "config.json")
+  fs.writeFileSync(config, JSON.stringify({ extraSkillDirs: [path.resolve("eval/fixtures/skills")] }))
+  const invoke = (lastUserInput) => JSON.parse(execFileSync(process.execPath, ["adapters/antigravity-native/route.mjs"], {
+    env: { HOME: stateDir, SKILLS_AUTO_CONFIG: config, SKILLS_AUTO_STATE_DIR: stateDir },
+    input: JSON.stringify({ hookEventName: "PreInvocation", conversationId: "test", lastUserInput, cwd: stateDir }),
+  }))
+  assert.deepEqual(invoke("zzzz xyzzzz"), {})
+  assert.deepEqual(invoke("zzzz xyzzzz"), {})
+  const dir = path.join(stateDir, "trace")
+  const records = fs.readdirSync(dir).map(file => JSON.parse(fs.readFileSync(path.join(dir, file))))
+  const repeated = records.find(r => r.reason === "repeated-prompt")
+  assert.ok(repeated)
+  assert.equal(repeated.skillCount, null)
+  assert.deepEqual(repeated.resolvers, [])
+  assert.ok(invoke("/caveman").injectSteps)
+  assert.deepEqual(invoke("/caveman"), {})
+  assert.deepEqual(invoke("zzzz xyzzzz"), {})
+  assert.equal(fs.readdirSync(dir).filter(file => JSON.parse(fs.readFileSync(path.join(dir, file))).skillCount === 6).length, 3)
+})
+
+test("Antigravity retries after an unavailable resolver", async (t) => {
+  const { stateDir } = setup(t)
+  const options = { stateDir, cwd: stateDir, host: "antigravity", prompt: "zzzz xyzzzz", includeGlobal: false,
+    extraSkillDirs: [path.resolve("eval/fixtures/skills")] }
+  const failure = await route({ ...options, config: { embedding: { enabled: true, baseUrl: "http://127.0.0.1:1", fallbackToLexical: false } } })
+  assert.equal(failure.layer, "embedding")
+  assert.equal((await route({ ...options, config: DEFAULT_CONFIG })).layer, "lexical")
+})
+
 test("blocked trace directory preserves injection", async (t) => {
   const { run, stateDir } = setup(t)
   fs.writeFileSync(path.join(stateDir, "trace"), "blocked")

@@ -27,7 +27,7 @@ if (!corePath) {
 } else {
   try {
     const { routeFromStdin } = await import(pathToFileURL(corePath).href)
-    await routeFromStdin({ format: "antigravity" })
+    await routeFromStdin({ format: "antigravity", host: "antigravity" })
   } catch {
     process.stdout.write("{}")
   }

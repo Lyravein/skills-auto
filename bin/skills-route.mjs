@@ -126,7 +126,16 @@ async function runRoute({
   const promptText = String(prompt ?? "")
   const hash = promptHash(promptText)
   const state = readState(stateFile)
+  const remember = () => {
+    state.lastPromptHash = hash
+    state.updatedAt = Date.now()
+    writeState(stateFile, state, { stateDir: dir, stateMaxAgeDays: cfg.stateMaxAgeDays })
+  }
   const skip = (reason, layer = 'skip', scores = []) => {
+    // PreInvocation repeats across tool calls. Remember misses without marking any skill emitted.
+    if (host === "antigravity" && !reset && promptText.trim() && hash !== state.lastPromptHash && reason !== 'resolver-failed') {
+      remember()
+    }
     record.reason = reason
     return done(layer, 'none', [], '', scores)
   }
@@ -164,9 +173,7 @@ async function runRoute({
     }
     const now = Date.now()
     for (const skill of picked) state.injected[skill.id] = now
-    state.lastPromptHash = hash
-    state.updatedAt = now
-    writeState(stateFile, state, { stateDir: dir, stateMaxAgeDays: cfg.stateMaxAgeDays })
+    remember()
     return done(layer, confidence, picked, injection, scores)
   }
 

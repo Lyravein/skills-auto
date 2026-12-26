@@ -159,7 +159,7 @@ test("formatOutput emits each client shape", () => {
 
   const ag = JSON.parse(formatOutput("antigravity", { skills, injection: "INJ" }))
   assert.equal(ag.injectSteps[0].systemMessage.systemMessage, "INJ")
-  assert.deepEqual(ag.injectSteps[0].systemMessage.metadata.skills, ["x"])
+  assert.equal(Object.hasOwn(ag.injectSteps[0].systemMessage, "metadata"), false)
 
   assert.equal(formatOutput("claude", { skills: [], injection: "" }), "")
   assert.equal(formatOutput("portable", { skills: [], injection: "" }), "")

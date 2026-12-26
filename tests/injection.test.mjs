@@ -97,7 +97,6 @@ test("formatOutput emits each client shape", () => {
       {
         systemMessage: {
           systemMessage: "INJ",
-          metadata: { source: "skills-auto", skills: ["x", "y"] },
         },
       },
     ],
