@@ -60,18 +60,21 @@ const SkillsAutoPlugin = {
     const { route, buildInjection, loadConfig } = await loadCore()
     const cwd = ctx?.location?.directory || process.cwd()
     let warnedSkillList = false
-    const onError = (err) => {
+    const onError = () => {
       if (warnedSkillList) return
       warnedSkillList = true
-      console.warn(`[skills-auto] ctx.skill.list failed: ${err?.message ?? String(err)}`)
+      console.warn("[skills-auto] ctx.skill.list failed; using text injection")
     }
     await ctx?.session?.hook?.("prompt", async (event) => {
       const prompt = event?.prompt?.text ?? ""
-      if (!prompt.trim()) return
-
       let result
+      let report
       try {
         result = await route({
+          source: "plugin",
+          onDelivery: (save) => {
+            report = save
+          },
           prompt,
           cwd,
           sessionId: String(event?.sessionID ?? ""),
@@ -81,41 +84,53 @@ const SkillsAutoPlugin = {
       } catch {
         return
       }
-      if (!result?.injection) return
-
-      // Medium confidence is a hint only: prepend the hint text and never
-      // attach hint-only skills to event.prompt.skills.
-      if (result.confidence === "medium") {
-        const current = event?.prompt?.text ?? ""
-        event.prompt.text = current ? `${result.injection}\n\n${current}` : result.injection
-        return
+      const native = []
+      const existing = []
+      let listFailed = false
+      if (!result?.injection) return report?.("none", 0)
+      try {
+        await deliver()
+      } catch {
+        report?.("failed", 0, native, existing, listFailed)
       }
 
-      const chosen = Array.isArray(result.skills)
-        ? result.skills
-        : result.skill
-          ? [result.skill]
-          : []
-      if (!chosen.length) return
-
-      const known = await knownSkillIds(ctx, onError)
-      const unknown = []
-      for (const skill of chosen) {
-        const id = String(skill?.id ?? "")
-        if (known.has(id)) {
-          event.prompt.skills ??= []
-          if (!event.prompt.skills.some((s) => String(s?.id ?? "") === id)) {
-            event.prompt.skills.push({ id })
-          }
-        } else {
-          unknown.push(skill)
+      async function deliver() {
+        // Medium confidence is a hint only: prepend the hint text and never
+        // attach hint-only skills to event.prompt.skills.
+        if (result.confidence === "medium") {
+          const current = event?.prompt?.text ?? ""
+          event.prompt.text = current ? `${result.injection}\n\n${current}` : result.injection
+          report?.("hint", result.injection.length)
+          return
         }
-      }
-      if (!unknown.length) return
-      const injection = buildInjection(unknown, { maxChars: loadConfig().maxInjectChars, confidence: "high" })
-      if (injection) {
-        const current = event?.prompt?.text ?? ""
-        event.prompt.text = current ? `${injection}\n\n${current}` : injection
+
+        const chosen = Array.isArray(result.skills) ? result.skills : result.skill ? [result.skill] : []
+        if (!chosen.length) return report?.("failed", 0)
+
+        const known = await knownSkillIds(ctx, () => {
+          listFailed = true
+          onError()
+        })
+        const unknown = []
+        for (const skill of chosen) {
+          const id = String(skill?.id ?? "")
+          if (known.has(id)) {
+            event.prompt.skills ??= []
+            if (!event.prompt.skills.some((s) => String(s?.id ?? "") === id)) {
+              event.prompt.skills.push({ id })
+              native.push(id)
+            } else existing.push(id)
+          } else {
+            unknown.push(skill)
+          }
+        }
+        if (!unknown.length) return report?.("native", 0, native, existing)
+        const injection = buildInjection(unknown, { maxChars: loadConfig().maxInjectChars, confidence: "high" })
+        if (injection) {
+          const current = event?.prompt?.text ?? ""
+          event.prompt.text = current ? `${injection}\n\n${current}` : injection
+        }
+        report?.(native.length || existing.length ? "mixed" : "text", injection.length, native, existing, listFailed)
       }
     })
   },

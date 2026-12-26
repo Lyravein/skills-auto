@@ -143,8 +143,10 @@ service or telemetry is involved. The vector cache lives in `~/.cache/skills-aut
 ## CLI
 
 ```bash
-node bin/skills-route.mjs list [--cwd DIR] [--no-global]
-node bin/skills-route.mjs route --prompt "bikin banner promosi" --format text
+node bin/skills-route.mjs list [--host HOST] [--cwd DIR] [--no-global]
+node bin/skills-route.mjs route --prompt "bikin banner promosi" --format text [--host HOST]
+node bin/skills-route.mjs status --last [--host HOST] [--state-dir DIR]
+node bin/skills-route.mjs doctor [--host HOST]
 echo '{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/repo","prompt":"..."}' \
   | node bin/skills-route.mjs route --stdin --format claude
 node bin/skills-route.mjs reset --session s1
@@ -154,7 +156,28 @@ node bin/skills-route.mjs setup [--model NAME] [--base-url URL] [--config PATH] 
 
 Options: `--cwd`, `--format`, `--stdin`, `--session`, `--state-dir`, `--max-chars`, `--reset`, `--no-global`, `--debug`, `--prompt`. Formats: `text`, `json`, `claude`, `portable`, `antigravity`, `opencode`.
 
+`--host` accepts `opencode`, `antigravity` and `default`. `status` also accepts `claude` and `portable` to filter recorded decisions.
+
 `setup` exits `0` on success (including dry runs), `1` on a failed setup step, and `2` on an unknown flag or missing value.
+
+### Check a live installation
+
+```sh
+node bin/skills-route.mjs doctor
+node bin/skills-route.mjs doctor --host antigravity
+node bin/skills-route.mjs doctor --host opencode
+node bin/skills-route.mjs status --last --host opencode
+```
+
+Doctor checks the current Node process, package, standard plugin locations, config types, discovery and storage permissions. `PROVEN` applies only to the named check. `CONFIGURED` still needs a live prompt. `MISSING` and `FAILED` include a next step. For custom OpenCode and JSONC registrations also check `opencode plugin list`. The isolated fixture probes use exact and lexical routing. Doctor only queries local Ollama model metadata and never calls the LLM, changes plugin settings or writes a routing trace.
+
+Send a prompt in a fresh host session, then check the timestamp and source in `status --last`. Omit `--host` for the latest decision across hosts. `source=plugin` identifies the OpenCode callback, `stdin` a hook invocation, `cli` a direct route and `core` a library call. Replaying a hook manually produces the same source. Use a separate `SKILLS_AUTO_STATE_DIR` for replays. `sessionSkills` reads the latest available state for that session and includes medium hints. Session reset or pruning can clear it.
+
+By default, the router keeps the latest 100 decision JSON files in `<stateDir>/trace` (normally `/tmp/skills-auto/trace` on Linux). Set `SKILLS_AUTO_TRACE_DIR` to override that directory or `SKILLS_AUTO_TRACE=0` to disable writes in the host process. Use the same environment for status. Files are created with mode 0600. Writes and pruning are best effort. No prompt text, skill bodies, request headers, endpoint URLs or exception messages are recorded. Skill IDs and stable hashes can reveal activity. Treat these files as private.
+
+Each record contains an ISO timestamp, host, source, session hash, SHA-256 prompt hash, skillCount (null before discovery), top five IDs and scores (null for exact), optional embeddingTop, layer, confidence, selected IDs, reason, dedupe, injectionChars, optional error class, resolvers with status and latency, and `ms` for discovery including parsing, lexical indexing, scoring, resolver calls including embedding ranking, injection construction and total core time. Examples of reasons: `below-threshold`, `ambiguous`, `repeated-prompt`, `dedupe`. Repetition checks the last remembered prompt hash.
+
+`injection` is the core text size. Adapter records also show `delivery`, actual text characters, native IDs added, existing IDs and list lookup failures. A native attachment can add zero text characters. `systemMessage` means the hook wrote its response. To test model adherence, use an isolated skill whose body asks for a unique reply, keep that reply out of the prompt and compare the model output with the body.
 
 ## Plugin switcher (Antigravity)
 
@@ -228,7 +251,7 @@ Defaults live in `lib/config.mjs` and are mirrored in [`config.example.json`](./
 `config.json` in the package root, or point `SKILLS_AUTO_CONFIG` at any JSON file. Precedence is defaults, then the
 config file, then programmatic overrides; invalid JSON falls back to defaults.
 
-Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`, `SKILLS_AUTO_DATA_DIR`, `SKILLS_AUTO_CORE`, `SKILLS_AUTO_DEBUG=1`.
+Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`, `SKILLS_AUTO_DATA_DIR`, `SKILLS_AUTO_CORE`, `SKILLS_AUTO_DEBUG=1`, `SKILLS_AUTO_TRACE=0` (disable trace writes), `SKILLS_AUTO_TRACE_DIR` (override trace storage for routing and status).
 
 <details>
 <summary>Full configuration reference</summary>
@@ -247,7 +270,7 @@ Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`
 | `llm.enabled` | `false` | Enable the optional LLM tie-breaker for ambiguous lexical candidates |
 | `llm.baseUrl` | `""` | OpenAI-compatible base URL |
 | `llm.model` | `""` | Tie-breaker model id |
-| `llm.apiKeyEnv` | `SKILLS_AUTO_API_KEY` | Env var holding the API key; an empty key is allowed when the host is `localhost` or `127.0.0.1` |
+| `llm.apiKeyEnv` | `SKILLS_AUTO_API_KEY` | Env var holding the API key; an empty key is allowed for `localhost`, `127.0.0.1` and `[::1]` |
 | `llm.timeoutMs` | `8000` | Tie-breaker request timeout |
 | `embedding.enabled` | `false` | Enable the opt-in local semantic scorer |
 | `embedding.provider` | `"ollama"` | Embedding provider; only `"ollama"` is supported |
@@ -290,6 +313,8 @@ skills-auto/
 │   ├── injection.mjs               # tiered injection and output formats
 │   ├── embedding.mjs               # Ollama client, vector cache, cosine, tiering
 │   ├── llm.mjs                     # optional OpenAI-compatible tie-breaker
+│   ├── trace.mjs                   # private decision history and status
+│   ├── doctor.mjs                  # installation checks and isolated routing probes
 │   ├── setup.mjs                   # one-command Ollama setup
 │   ├── plugins.mjs                 # Antigravity plugin state, modes, token estimate, audit
 │   ├── usage.mjs                   # usage tracking, Stop transcript processing, idle sweep
@@ -308,7 +333,7 @@ skills-auto/
 npm test
 ```
 
-`npm test` runs 185 `node:test` tests covering config, state, discovery, lexical, injection, embedding, routing, the OpenCode adapter, the setup CLI, the plugin switcher, and eval guards.
+`npm test` runs the `node:test` suite covering config, state, discovery, lexical, injection, embedding, routing, adapters, trace, status, doctor, setup, the plugin switcher, and eval guards.
 
 ## License
 

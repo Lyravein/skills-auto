@@ -242,6 +242,32 @@ test("loadConfig merges file values over defaults", () => {
   assert.equal(typeof cfg.llm.enabled, "boolean")
 })
 
+test("CLI rejects missing option values before dispatch", (t) => {
+  const { root } = makeFixture()
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  for (const args of [["status", "--last", "--state-dir"], ["doctor", "--host"], ["list", "--cwd"],
+    ["reset", "--session"], ["route", "--format"], ["route", "--prompt"], ["route", "--max-chars"]]) {
+    const res = spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", input: "",
+      env: { HOME: root, SKILLS_AUTO_STATE_DIR: root } })
+    assert.equal(res.status, 2, args.join(" "))
+    assert.match(res.stderr, new RegExp(`${args.at(-1)} requires a value`))
+    assert.doesNotMatch(res.stderr, /TypeError|\n\s+at /)
+  }
+})
+
+test("only status accepts claude and portable host filters", (t) => {
+  const { root } = makeFixture()
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  for (const host of ["claude", "portable"]) {
+    for (const command of ["status", "doctor", "list", "route"]) {
+      const args = command === "status" ? [command, "--last"] : [command]
+      const res = spawnSync(process.execPath, [BIN, ...args, "--host", host], { encoding: "utf8", input: "",
+        env: { HOME: root, SKILLS_AUTO_STATE_DIR: root } })
+      assert.equal(res.status, command === "status" ? 0 : 2, `${command} ${host}`)
+    }
+  }
+})
+
 test("CLI --host validation rejects missing and invalid values with exit code 2", () => {
   const { root, skillsDir } = makeFixture()
   try {

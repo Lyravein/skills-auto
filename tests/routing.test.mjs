@@ -569,8 +569,10 @@ test("SessionStart resets state using workspacePaths", async () => {
     const origWrite = process.stdout.write.bind(process.stdout)
     const origRead = fs.readFileSync
     fs.readFileSync = (fd, ...rest) => (fd === 0 ? JSON.stringify(input) : origRead(fd, ...rest))
-    process.stdout.write = (chunk) => {
-      chunks.push(String(chunk))
+    process.stdout.write = (chunk, ...args) => {
+      // Node's test runner also sends binary control frames over stdout.
+      if (typeof chunk !== "string") return origWrite(chunk, ...args)
+      chunks.push(chunk)
       return true
     }
     try {
@@ -852,7 +854,8 @@ test("embedding medium close margin uses LLM tie-breaker", async () => {
   }
 })
 
-test("embedding medium falls back to top when LLM declines", async () => {
+test("embedding medium keeps top and traces LLM abstention separately from failure", async () => {
+  const { status } = await import("../lib/trace.mjs")
   const { root } = makeFixture()
   let running = null
   const prevKey = process.env.SKILLS_AUTO_TEST_UNSET_KEY
@@ -898,6 +901,14 @@ test("embedding medium falls back to top when LLM declines", async () => {
     assert.equal(declined.layer, "embedding")
     assert.equal(declined.confidence, "medium")
     assert.equal(declined.skill?.id, "banner-design")
+    assert.match(status({ config: llmConfig }), /llm=abstain/)
+    const failedConfig = { ...llmConfig, stateDir: path.join(root, "state-failed"),
+      llm: { ...llmConfig.llm, baseUrl: "http://127.0.0.1:1" } }
+    const failed = await core.route({ prompt: "design promo material for the launch", cwd: root,
+      sessionId: "emb-llm-failed", config: failedConfig, includeGlobal: false })
+    assert.equal(failed.skill?.id, "banner-design")
+    assert.equal(failed.confidence, "medium")
+    assert.match(status({ config: failedConfig }), /llm=failed/)
     assert.equal(
       running.requests.filter((entry) => entry.url === "/chat/completions").length,
       1,
@@ -1285,6 +1296,7 @@ test("embedding medium wrong sibling yields to an unambiguous lexical winner", a
   const cases = [
     {
       sessionId: "hybrid-med-1",
+      llmEnabled: false,
       prompt: "semgrep rule creator",
       expected: "semgrep-rule-creator",
       vectors: {
@@ -1296,6 +1308,7 @@ test("embedding medium wrong sibling yields to an unambiguous lexical winner", a
     },
     {
       sessionId: "hybrid-med-2",
+      llmEnabled: true,
       prompt: "design a wide banner for a storefront",
       expected: "banner-design",
       vectors: {
@@ -1312,7 +1325,7 @@ test("embedding medium wrong sibling yields to an unambiguous lexical winner", a
       setServer(running)
       const config = routingConfig(root, {
         embedding: { enabled: true, baseUrl: running.url, cacheDir: path.join(root, "cache") },
-        llm: { enabled: true, baseUrl: running.url, model: "mock" },
+        llm: { enabled: item.llmEnabled, baseUrl: running.url, model: "mock" },
       })
       const result = await core.route({
         prompt: item.prompt,

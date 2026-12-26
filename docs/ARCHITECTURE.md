@@ -11,6 +11,8 @@ stays under 300 lines.
 | Module | Responsibility | Exports |
 | --- | --- | --- |
 | `lib/config.mjs` | Defaults and config loading | `DEFAULT_CONFIG`, `loadConfig`, `mergeConfig` |
+| `lib/trace.mjs` | Per-request measurements, adapter delivery, bounded local records and latest session status | `decision`, `status` |
+| `lib/doctor.mjs` | Registration, storage, discovery and isolated routing checks | `doctor` |
 | `lib/state.mjs` | Session state, atomic writes, pruning | `stateFilePath`, `readState`, `writeState`, `resetSession`, `pruneState`, `sessionKey`, `promptHash` |
 | `lib/discovery.mjs` | YAML subset, skill parsing, root scanning | `parseFrontmatter`, `parseSkillFile`, `discoverSkills` |
 | `lib/lexical.mjs` | Tokenizing, TF-IDF index, scoring, exact match, chitchat | `tokenize`, `stem`, `buildIndex`, `scoreSkills`, `exactMatch`, `isChitchat`, `CHITCHAT_WORDS` |

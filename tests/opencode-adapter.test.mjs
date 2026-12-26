@@ -281,7 +281,8 @@ test("opencode adapter warns once per setup when ctx.skill.list fails", async ()
       const eventOne = { sessionID: "oc-warn-1", prompt: { text: "bikin banner promosi satu" } }
       await first.hooks.prompt(eventOne)
       assert.equal(warns.length, 1)
-      assert.match(warns[0], /ctx\.skill\.list failed: listing broke/)
+      assert.match(warns[0], /ctx\.skill\.list failed/)
+      assert.doesNotMatch(warns[0], /listing broke/)
       assert.match(eventOne.prompt.text, /^<auto_selected_skill name="banner-design"/)
 
       const eventTwo = { sessionID: "oc-warn-2", prompt: { text: "bikin banner promosi dua" } }
