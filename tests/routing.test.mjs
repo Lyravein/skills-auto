@@ -538,7 +538,7 @@ test("ambiguous candidates with local llm tie-breaker and no api key", async () 
         throw new Error("fetch should not be called")
       },
     })
-    assert.equal(pick, undefined)
+    assert.equal(pick, "unavailable")
     assert.equal(calls, 0)
   } finally {
     if (prevKey !== undefined) process.env.SKILLS_AUTO_TEST_UNSET_KEY = prevKey

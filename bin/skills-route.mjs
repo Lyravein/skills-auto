@@ -262,7 +262,7 @@ async function runRoute({
   if (ambiguous) {
     const choice = await resolve('llm', () => llmRoute({ prompt: promptText, candidates: candidates.slice(0, 3), llm: cfg.llm }))
     if (choice === undefined) return skip('resolver-failed', 'lexical', scored)
-    if (choice === null) return skip('ambiguous', 'lexical', scored)
+    if (choice === null || choice === 'unavailable') return skip('ambiguous', 'lexical', scored)
     record.llmPicked = true
     if (state.injected[choice.skill.id]) return skip('dedupe', 'lexical', scored)
     picked = [choice.skill]

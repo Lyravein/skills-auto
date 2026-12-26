@@ -46,7 +46,7 @@ test("doctor and LLM agree on endpoints that work without a key", async (t) => {
     fs.writeFileSync(config, JSON.stringify({ llm }))
     assert.match(run(), local ? /CONFIGURED LLM/ : /FAILED LLM/)
     const fetchImpl = async () => Response.json({ choices: [{ message: { content: '{"skill":null}' } }] })
-    assert.equal(await llmRoute({ llm, env: {}, fetchImpl }), local ? null : undefined, host)
+    assert.equal(await llmRoute({ llm, env: {}, fetchImpl }), local ? null : "unavailable", host)
   }
 })
 

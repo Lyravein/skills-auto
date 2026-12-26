@@ -45,7 +45,55 @@ test("status distinguishes no match and unavailable lexical tie-breaker", async 
   await run("zzzz xyzzzz")
   assert.match(status(), /reason=below-threshold/)
   await run("banner commit documentation refactor", { margin: 100, threshold: 0.01, minLexicalMatches: 1 })
-  assert.match(status(), /reason=resolver-failed/)
+  assert.match(status(), /reason=ambiguous[\s\S]*llm=unavailable/)
+})
+
+test("Antigravity remembers lexical ambiguity before discovery until task change or reset", async (t) => {
+  const { stateDir } = setup(t)
+  const prompt = "banner commit documentation refactor"
+  const invoke = (text, reset = false) => route({
+    host: "antigravity", stateDir, cwd: stateDir, includeGlobal: false, prompt: text, reset,
+    extraSkillDirs: [path.resolve("eval/fixtures/skills")],
+    config: { ...DEFAULT_CONFIG, margin: 100, threshold: 0.01, minLexicalMatches: 1,
+      embedding: { ...DEFAULT_CONFIG.embedding, enabled: true, baseUrl: "http://127.0.0.1:1", cacheDir: stateDir } },
+  })
+  assert.equal((await invoke(prompt)).injection, "")
+  assert.equal((await invoke(prompt)).injection, "")
+  await invoke(prompt, true)
+  await invoke(prompt)
+  await invoke(`${prompt} again`)
+  assert.equal((await invoke("/caveman")).skill?.id, "caveman")
+  const dir = path.join(stateDir, "trace")
+  const records = fs.readdirSync(dir).sort().map(file => JSON.parse(fs.readFileSync(path.join(dir, file))))
+  assert.deepEqual(records.map(r => r.reason), ["ambiguous", "repeated-prompt", "reset", "ambiguous", "ambiguous", null])
+  assert.deepEqual(records[0].resolvers.map(r => r.kind), ["embedding", "llm"])
+  assert.equal(records[1].skillCount, null)
+  assert.deepEqual(records[1].resolvers, [])
+})
+
+test("incomplete lexical resolver configuration is unavailable without a request", async (t) => {
+  const { run, status, stateDir } = setup(t)
+  const request = t.mock.method(globalThis, "fetch", async () => { throw new Error("private-error") })
+  for (const settings of [
+    { model: "mock" }, { baseUrl: "http://localhost" },
+    { baseUrl: "https://private.invalid", model: "mock", apiKeyEnv: "MISSING_TEST_RESOLVER_KEY" },
+  ]) {
+    const result = await run("banner commit documentation refactor", {
+      margin: 100, threshold: 0.01, minLexicalMatches: 1, llm: { enabled: true, ...settings },
+    })
+    assert.equal(result.injection, "")
+    assert.match(status(), /reason=ambiguous[\s\S]*llm=unavailable/)
+  }
+  assert.equal(request.mock.callCount(), 0)
+  await run("banner commit documentation refactor", {
+    margin: 100, threshold: 0.01, minLexicalMatches: 1,
+    llm: { enabled: true, baseUrl: "http://localhost", model: "mock" },
+  })
+  assert.match(status(), /reason=resolver-failed[\s\S]*llm=failed/)
+  const dir = path.join(stateDir, "trace")
+  for (const file of fs.readdirSync(dir)) {
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, file), "utf8"), /https?:|MISSING_TEST|private-|banner commit|apiKey|authorization/i)
+  }
 })
 
 test("Antigravity retries an unreachable LLM and remembers explicit abstention", async (t) => {
