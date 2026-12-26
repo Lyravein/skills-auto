@@ -40,5 +40,12 @@
     "ignore": [],
     "overrides": {},
     "dataDir": ""
+  },
+  "injection": {
+    "summary": {
+      "enabled": false,
+      "minBodyChars": 4000,
+      "maxChars": 1200
+    }
   }
 }

@@ -91,7 +91,7 @@ prompt
   -> Layer 1  exact    skill id, name, or trigger phrase as whole words (single-word ids: /caveman)
   -> Layer 2  score    lexical TF-IDF (default) or Ollama embeddings (opt-in)
   -> dedupe            winner checked against session state first
-  -> inject            high: full body | medium: 2-line hint | none: 0 tokens
+  -> inject            high: full body or opt-in summary | medium: 2-line hint | none: 0 tokens
 ```
 
 `SessionStart` resets session state. Oversized skills are truncated with a pointer to the full file, and every block keeps a valid closing tag.
@@ -100,9 +100,19 @@ prompt
 
 | Tier | When it applies | What gets injected | Size |
 | --- | --- | --- | --- |
-| high | exact match, lexical candidate above `threshold`, or embedding cosine at or above `highThreshold` with `margin` | Full skill body inside `<auto_selected_skill name="..." id="..." path="...">` with the intro sentence | Up to `maxInjectChars` (default 9,500 chars) |
+| high | exact match, lexical candidate above `threshold`, or embedding cosine at or above `highThreshold` with `margin` | Full skill body inside `<auto_selected_skill name="..." id="..." path="...">` with the intro sentence, or an opt-in summary block when `injection.summary.enabled` is true, the body reaches `injection.summary.minBodyChars`, and the match is not exact | Up to `maxInjectChars` (default 9,500 chars); summary capped by `injection.summary.maxChars` (default 1,200 chars) |
 | medium | embedding cosine at or above `mediumThreshold` with `mediumMargin`, or at or above `highThreshold` when the top two scores are within `margin` | Two-line `<suggested_skill ...>` hint with the file path, no body | About 2 lines |
 | none | skipped, ambiguous, below threshold, already injected, or error | Nothing | 0 tokens |
+
+### Summary injection
+
+Summary injection is opt-in and off by default. Enable it with:
+
+```json
+{ "injection": { "summary": { "enabled": true } } }
+```
+
+At high confidence, a skill whose body is at least `minBodyChars` characters uses `<auto_selected_skill_summary name="..." id="..." path="..." confidence="high" source="...">` instead of the full body. The block warns that it is a summary, not the complete skill, and points at the file path so the model can read the full skill when needed. `source` is `frontmatter` when the skill's `SKILL.md` declares a non-empty `summary` field, otherwise `extracted`. Extraction order is the frontmatter `summary`, then `description`, then the first paragraph outside headings and fenced code, then the top-level headings, always truncated to `maxChars`. Exact matches never use the summary tier, medium confidence still emits the hint, and disabled enable-subagent plugin skills still emit the switch block.
 
 ## Local Ollama Embeddings
 
@@ -175,9 +185,9 @@ Send a prompt in a fresh host session, then check the timestamp and source in `s
 
 By default, the router keeps the latest 100 decision JSON files in `<stateDir>/trace` (normally `/tmp/skills-auto/trace` on Linux). Set `SKILLS_AUTO_TRACE_DIR` to override that directory or `SKILLS_AUTO_TRACE=0` to disable writes in the host process. Use the same environment for status. Files are created with mode 0600. Writes and pruning are best effort. No prompt text, skill bodies, request headers, endpoint URLs or exception messages are recorded. Skill IDs and stable hashes can reveal activity. Treat these files as private.
 
-`node bin/skills-route.mjs stats [--host HOST] [--state-dir DIR]` aggregates the stored trace files into a read-only terminal report: host, source, reason, layer, confidence and delivery breakdowns, selection and outcome counts, unique prompt/session groups (counts only), resolver statuses, latency percentiles, injection and delivered character summaries, top selected skills and warnings. It respects `SKILLS_AUTO_TRACE_DIR` and never prints hashes, raw prompts or skill bodies. Warnings flag a small sample, a short span, skipped malformed records, the 100-record retention cap and missing delivery data.
+`node bin/skills-route.mjs stats [--host HOST] [--state-dir DIR]` aggregates the stored trace files into a read-only terminal report: host, source, reason, layer, confidence, delivery, injection mode and summary source breakdowns, selection and outcome counts, unique prompt/session groups (counts only), resolver statuses, latency percentiles, injection and delivered character summaries, top selected skills and warnings. Older records without injection mode are grouped as `unspecified` at display time. It respects `SKILLS_AUTO_TRACE_DIR` and never prints hashes, raw prompts, summary text or skill bodies. Warnings flag a small sample, a short span, skipped malformed records, the 100-record retention cap and missing delivery data.
 
-Each record contains an ISO timestamp, host, source, session hash, SHA-256 prompt hash, skillCount (null before discovery), top five IDs and scores (null for exact), optional embeddingTop, layer, confidence, selected IDs, reason, dedupe, injectionChars, optional error class, resolvers with status and latency, and `ms` for discovery including parsing, lexical indexing, scoring, resolver calls including embedding ranking, injection construction and total core time. Examples of reasons: `below-threshold`, `ambiguous`, `repeated-prompt`, `dedupe`. Repetition checks the last remembered prompt hash.
+Each record contains an ISO timestamp, host, source, session hash, SHA-256 prompt hash, skillCount (null before discovery), top five IDs and scores (null for exact), optional embeddingTop, layer, confidence, selected IDs, reason, dedupe, injectionChars, optional `injectionMode` (`full`, `summary`, `hint`, `switch`, `none`) and optional `summarySource` (`frontmatter` or `extracted`), optional error class, resolvers with status and latency, and `ms` for discovery including parsing, lexical indexing, scoring, resolver calls including embedding ranking, injection construction and total core time. Summary text is never recorded. Examples of reasons: `below-threshold`, `ambiguous`, `repeated-prompt`, `dedupe`. Repetition checks the last remembered prompt hash.
 
 `injection` is the core text size. Adapter records also show `delivery`, actual text characters, native IDs added, existing IDs and list lookup failures. A native attachment can add zero text characters. `systemMessage` means the hook wrote its response. To test model adherence, use an isolated skill whose body asks for a unique reply, keep that reply out of the prompt and compare the model output with the body.
 
@@ -298,6 +308,9 @@ Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`
 | `switcher.ignore` | `[]` | Plugins excluded from scan alerts and sweeps |
 | `switcher.overrides` | `{}` | Manual mode overrides (`direct-read`, `enable-subagent`, or `ui-only`) per plugin |
 | `switcher.dataDir` | `""` | Usage data directory; empty uses `SKILLS_AUTO_DATA_DIR` or `~/.cache/skills-auto` |
+| `injection.summary.enabled` | `false` | Opt in to the compact summary tier for long high-confidence skill bodies |
+| `injection.summary.minBodyChars` | `4000` | Minimum body length in characters before a skill uses the summary tier |
+| `injection.summary.maxChars` | `1200` | Maximum characters for a summary block; out-of-range or invalid values fall back to `1200` (config accepts 200 to 9500) |
 
 </details>
 

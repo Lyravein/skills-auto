@@ -10,14 +10,15 @@ stays under 300 lines.
 
 | Module | Responsibility | Exports |
 | --- | --- | --- |
-| `lib/config.mjs` | Defaults and config loading | `DEFAULT_CONFIG`, `loadConfig`, `mergeConfig` |
+| `lib/config.mjs` | Defaults, config loading and injection normalization | `DEFAULT_CONFIG`, `loadConfig`, `mergeConfig`, `normalizeInjection` |
 | `lib/trace.mjs` | Per-request measurements, adapter delivery, bounded local records and latest session status | `decision`, `status`, `MAX_TRACE_RECORDS`, `resolveTraceDir`, `listTraceFiles`, `safeId` |
 | `lib/trace-stats.mjs` | Read-only trace aggregation report | `stats`, `percentile` |
 | `lib/doctor.mjs` | Registration, storage, discovery and isolated routing checks | `doctor` |
 | `lib/state.mjs` | Session state, atomic writes, pruning | `stateFilePath`, `readState`, `writeState`, `resetSession`, `pruneState`, `sessionKey`, `promptHash` |
-| `lib/discovery.mjs` | YAML subset, skill parsing, root scanning | `parseFrontmatter`, `parseSkillFile`, `discoverSkills` |
+| `lib/discovery.mjs` | YAML subset, skill parsing (including optional frontmatter `summary`), root scanning | `parseFrontmatter`, `parseSkillFile`, `discoverSkills` |
 | `lib/lexical.mjs` | Tokenizing, TF-IDF index, scoring, exact match, chitchat | `tokenize`, `stem`, `buildIndex`, `scoreSkills`, `exactMatch`, `isChitchat`, `CHITCHAT_WORDS` |
-| `lib/injection.mjs` | Full and hint injection, client output shapes | `buildInjection`, `formatOutput`, `escapeXmlAttr` |
+| `lib/summary.mjs` | Compact skill summary extraction with optional frontmatter source | `extractSummary` |
+| `lib/injection.mjs` | Full, summary and hint injection, injection plan modes, client output shapes | `buildInjection`, `buildInjectionPlan`, `formatOutput`, `escapeXmlAttr` |
 | `lib/embedding.mjs` | Ollama client, vector cache, cosine, tiering | `embedTexts`, `scoreEmbedding`, `loadVectorCache`, `saveVectorCache`, `cosine`, `classifySimilarity` |
 | `lib/llm.mjs` | Optional OpenAI-compatible tie-breaker | `llmRoute` |
 | `lib/setup.mjs` | One-command Ollama setup: probe, pull, embed smoke test, atomic config merge | `runSetup`, `resolveConfigPath`, `defaultRunPull` |
@@ -37,7 +38,7 @@ prompt
      (single-word ids/names need a leading slash, e.g. /caveman)
   -> Layer 2 primary scorer: embedding when enabled, else hardened lexical
   -> winner-first dedupe against session state
-  -> tiered injection: high full body, medium two-line hint, none zero tokens
+  -> tiered injection: high full body or opt-in summary, medium two-line hint, none zero tokens
   -> formatOutput: text, json, claude, portable, antigravity, opencode
   -> adapters: OpenCode plugin, Claude Code hooks, Antigravity hooks
 ```
@@ -55,6 +56,24 @@ the lexical result is ambiguous or disabled, the existing medium flow applies.
 When `llm.enabled` is true and at least two candidates reach
 `embedding.mediumThreshold`, the LLM tie-breaker may pick among the top three
 before falling back to the top embedding match.
+
+## Summary injection tier
+
+Summary injection is opt-in through `injection.summary.enabled` (default
+`false`). The tier only applies to high-confidence non-exact matches whose
+skill body is at least `injection.summary.minBodyChars` (default 4000)
+characters. Exact matches always inject the full body, and medium-confidence
+results always emit the two-line hint. `lib/summary.mjs` picks the summary text
+from the frontmatter `summary` field first, then the description, then the first
+non-heading paragraph outside fenced code, then bounded top-level headings,
+truncated to `injection.summary.maxChars` (default 1200). The block uses
+`<auto_selected_skill_summary ...>` with a warning that it is a summary, not the
+complete skill, and the path to read the full skill. `buildInjectionPlan`
+returns `{ text, mode, summarySource }` with `mode` in `full`, `summary`,
+`hint`, `switch`, or `none`; trace records store only `injectionMode` and
+`summarySource`, never the summary text. `trace-stats.mjs` shows an Injection
+mode breakdown and a Summary source breakdown when those fields exist, mapping
+older records without them to `unspecified` at display time.
 
 ## Host scoping
 

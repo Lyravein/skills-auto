@@ -125,6 +125,33 @@ test("breakdowns report counts and rates for host, source, reason, layer, confid
   assert.match(out, /delivery missing on 1 of 4 records/)
 })
 
+test("injection mode and summary source breakdowns aggregate; old records map to unspecified", (t) => {
+  const { stateDir, write } = traceDirFixture(t)
+  write(record({ injectionMode: "full" }))
+  write(record({ injectionMode: "summary", summarySource: "frontmatter", promptHash: HASH_B }))
+  write(record({ injectionMode: "summary", summarySource: "extracted", promptHash: HASH_C }))
+  write(record({ summarySource: "secret-source", injectionMode: "secret-mode" }))
+  const out = stats({ stateDir, config: {} })
+  assert.match(out, /Injection mode:\n  summary: 2 \(50\.0%\)\n  full: 1 \(25\.0%\)\n  other: 1 \(25\.0%\)/)
+  assert.match(out, /Summary source:\n  extracted: 1 \(25\.0%\)\n  frontmatter: 1 \(25\.0%\)\n  other: 1 \(25\.0%\)/)
+  assert.equal(out.includes("secret-source"), false)
+  assert.equal(out.includes("secret-mode"), false)
+  assert.equal(out.includes("unspecified"), false)
+})
+
+test("records without injectionMode are accepted and shown as unspecified only when mixed", (t) => {
+  const { stateDir, write } = traceDirFixture(t)
+  write(record())
+  const legacyOnly = stats({ stateDir, config: {} })
+  assert.match(legacyOnly, /readable=1 skipped=0/)
+  assert.match(legacyOnly, /Injection mode:\n  unspecified: 1 \(100\.0%\)/)
+
+  write(record({ injectionMode: "hint", promptHash: HASH_B }))
+  const mixed = stats({ stateDir, config: {} })
+  assert.match(mixed, /readable=2 skipped=0/)
+  assert.match(mixed, /Injection mode:\n  hint: 1 \(50\.0%\)\n  unspecified: 1 \(50\.0%\)/)
+})
+
 test("unknown category values map to other and are never printed", (t) => {
   const { stateDir, write } = traceDirFixture(t)
   write(record({
@@ -274,6 +301,8 @@ test("privacy: poisoned fields never leak into stats output", (t) => {
     transcript: "MODEL RESPONSE LEAK",
     skillBody: "SKILL BODY LEAK",
     extraSecretField: "secret-like-extra-value",
+    summary: "SUMMARY TEXT LEAK",
+    summaryText: "SUMMARY TEXT LEAK",
     error: "TypeError: exception message leak",
     delivery: "text",
     deliveredChars: 50,
@@ -282,7 +311,7 @@ test("privacy: poisoned fields never leak into stats output", (t) => {
   for (const secret of [
     promptHash, session, "RAW PROMPT LEAK", "private.example.invalid", "sk-secret-key-12345",
     "Bearer secret-token", "raw-session-id-leak", "MODEL RESPONSE LEAK", "SKILL BODY LEAK",
-    "secret-like-extra-value", "exception message leak", "../escape",
+    "secret-like-extra-value", "SUMMARY TEXT LEAK", "exception message leak", "../escape",
   ]) {
     assert.equal(out.includes(secret), false, `leaked ${secret}`)
   }

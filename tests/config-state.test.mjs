@@ -58,6 +58,9 @@ test("DEFAULT_CONFIG pins hardened defaults", () => {
     timeoutMs: 2500,
     fallbackToLexical: true,
   })
+  assert.deepEqual(DEFAULT_CONFIG.injection, {
+    summary: { enabled: false, minBodyChars: 4000, maxChars: 1200 },
+  })
 })
 
 test("loadConfig deep merges embedding and llm blocks", () => {
@@ -85,6 +88,9 @@ test("loadConfig deep merges embedding and llm blocks", () => {
     assert.equal(llmOverride.llm.model, "m")
     assert.equal(llmOverride.llm.apiKeyEnv, "SKILLS_AUTO_API_KEY")
     assert.equal(llmOverride.llm.timeoutMs, 8000)
+
+    const injectionOverride = loadConfig({ injection: { summary: { enabled: true, maxChars: 600 } } })
+    assert.deepEqual(injectionOverride.injection.summary, { enabled: true, minBodyChars: 4000, maxChars: 600 })
   } finally {
     if (prev === undefined) delete process.env.SKILLS_AUTO_CONFIG
     else process.env.SKILLS_AUTO_CONFIG = prev

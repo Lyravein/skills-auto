@@ -14,7 +14,7 @@ import { DEFAULT_CONFIG, loadConfig } from "../lib/config.mjs"
 import { promptHash, readState, resetSession, sessionKey, stateFilePath, writeState } from "../lib/state.mjs"
 import { discoverSkills } from "../lib/discovery.mjs"
 import { buildIndex, exactMatch, isChitchat, scoreSkills } from "../lib/lexical.mjs"
-import { buildInjection, formatOutput } from "../lib/injection.mjs"
+import { buildInjection, buildInjectionPlan, formatOutput } from "../lib/injection.mjs"
 import { scoreEmbedding } from "../lib/embedding.mjs"
 import { llmRoute } from "../lib/llm.mjs"
 import { runSetup } from "../lib/setup.mjs"
@@ -26,7 +26,7 @@ export { DEFAULT_CONFIG, loadConfig } from "../lib/config.mjs"
 export { resetSession } from "../lib/state.mjs"
 export { discoverSkills, parseFrontmatter, parseSkillFile } from "../lib/discovery.mjs"
 export { buildIndex, scoreSkills, tokenize, stem } from "../lib/lexical.mjs"
-export { buildInjection, formatOutput } from "../lib/injection.mjs"
+export { buildInjection, buildInjectionPlan, formatOutput } from "../lib/injection.mjs"
 export { runSetup } from "../lib/setup.mjs"
 export {
   readEnabledPlugins,
@@ -117,7 +117,7 @@ async function runRoute({
   const budget = maxChars ?? cfg.maxInjectChars ?? 9500
   let skillCount = 0
 
-  const done = (layer, confidence, picked = [], injection = "", scores = []) => {
+  const done = (layer, confidence, picked = [], injection = "", scores = [], plan = null) => {
     if (debug) {
       const top = scores.slice(0, 5).map((s) => `${s.skill.id}=${s.score}`).join(" ")
       process.stderr.write(
@@ -132,6 +132,8 @@ async function runRoute({
       scores,
       confidence,
       layer,
+      injectionMode: plan?.mode ?? "none",
+      summarySource: plan?.summarySource ?? null,
     }
   }
 
@@ -174,7 +176,9 @@ async function runRoute({
   // Emit a match only when an injection is produced, recording the dedupe
   // markers and the last prompt hash in the same state write.
   const emit = (picked, layer, confidence, scores) => {
-    const injection = measure('injection', () => buildInjection(picked, { maxChars: budget, confidence }))
+    const summary = layer === "exact" ? null : cfg.injection?.summary
+    const plan = measure('injection', () => buildInjectionPlan(picked, { maxChars: budget, confidence, summary }))
+    const injection = plan.text
     if (!injection) return skip('empty-injection', layer, scores)
     for (const skill of picked) {
       if (confidence === "medium") continue
@@ -188,7 +192,7 @@ async function runRoute({
     const now = Date.now()
     for (const skill of picked) state.injected[skill.id] = now
     remember()
-    return done(layer, confidence, picked, injection, scores)
+    return done(layer, confidence, picked, injection, scores, plan)
   }
 
   // Layer 1: exact match bypasses thresholds and min match units.

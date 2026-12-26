@@ -125,7 +125,13 @@ const SkillsAutoPlugin = {
           }
         }
         if (!unknown.length) return report?.("native", 0, native, existing)
-        const injection = buildInjection(unknown, { maxChars: loadConfig().maxInjectChars, confidence: "high" })
+        const cfg = loadConfig()
+        const injection = buildInjection(unknown, {
+          maxChars: cfg.maxInjectChars,
+          confidence: "high",
+          summary: result.layer === "exact" ? null : cfg.injection?.summary,
+          layer: result.layer,
+        })
         if (injection) {
           const current = event?.prompt?.text ?? ""
           event.prompt.text = current ? `${injection}\n\n${current}` : injection
