@@ -48,6 +48,7 @@ export {
 export { buildSessionStartMessage } from "../lib/session-start.mjs"
 
 import { decision, status } from "../lib/trace.mjs"
+import { stats } from "../lib/trace-stats.mjs"
 
 const HOST_COMMANDS = new Map([
   ["antigravity", new Set(["compact"])],
@@ -387,7 +388,7 @@ async function main() {
     }
   }
   const allowedHosts = ["opencode", "antigravity", "default"]
-  if (command === "status") allowedHosts.push("claude", "portable")
+  if (command === "status" || command === "stats") allowedHosts.push("claude", "portable")
   if (argv.host !== undefined && argv.host !== false) {
     if (argv.host === true || !allowedHosts.includes(argv.host)) {
       const detail = argv.host === true ? "requires a value" : `invalid value "${argv.host}"`
@@ -400,6 +401,10 @@ async function main() {
 
   if (command === 'status') {
     console.log(status({host, stateDir: argv['state-dir'], config: loadConfig()}))
+    return
+  }
+  if (command === 'stats') {
+    console.log(stats({ host, stateDir: argv['state-dir'], config: loadConfig() }))
     return
   }
   if (command === 'doctor') {

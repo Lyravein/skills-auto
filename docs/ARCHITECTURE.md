@@ -11,7 +11,8 @@ stays under 300 lines.
 | Module | Responsibility | Exports |
 | --- | --- | --- |
 | `lib/config.mjs` | Defaults and config loading | `DEFAULT_CONFIG`, `loadConfig`, `mergeConfig` |
-| `lib/trace.mjs` | Per-request measurements, adapter delivery, bounded local records and latest session status | `decision`, `status` |
+| `lib/trace.mjs` | Per-request measurements, adapter delivery, bounded local records and latest session status | `decision`, `status`, `MAX_TRACE_RECORDS`, `resolveTraceDir`, `listTraceFiles`, `safeId` |
+| `lib/trace-stats.mjs` | Read-only trace aggregation report | `stats`, `percentile` |
 | `lib/doctor.mjs` | Registration, storage, discovery and isolated routing checks | `doctor` |
 | `lib/state.mjs` | Session state, atomic writes, pruning | `stateFilePath`, `readState`, `writeState`, `resetSession`, `pruneState`, `sessionKey`, `promptHash` |
 | `lib/discovery.mjs` | YAML subset, skill parsing, root scanning | `parseFrontmatter`, `parseSkillFile`, `discoverSkills` |
