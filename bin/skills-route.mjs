@@ -470,7 +470,14 @@ export async function routeFromStdin({
 }
 
 async function main() {
-  const argv = parseArgv(process.argv.slice(2))
+  const raw = process.argv.slice(2)
+  if (raw[0] === "init") {
+    const { runInitWizard } = await import("../lib/init-wizard.mjs")
+    const result = await runInitWizard({ rawArgs: raw.slice(1), route })
+    process.exitCode = result.exitCode
+    return
+  }
+  const argv = parseArgv(raw)
   const command = argv._[0] || "route"
   for (const key of ["state-dir", "cwd", "session", "format", "prompt", "max-chars"]) {
     if (argv[key] === true || argv[key] === "") {

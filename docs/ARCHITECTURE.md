@@ -25,6 +25,10 @@ stays under 300 lines.
 | `lib/llm.mjs` | Optional OpenAI-compatible tie-breaker | `llmRoute` |
 | `lib/system-one.mjs` | Provider-agnostic System One shadow client, endpoint validation, provider label derivation, request builder, strict response parser, config normalizer | `normalizeSystemOne`, `isSystemOneEndpoint`, `isSystemOneUrl`, `deriveProviderLabel`, `buildSystemOneRequest`, `parseSystemOneResponse`, `runSystemOneShadow`, `MIN_SHADOW_CONFIDENCE` |
 | `lib/setup.mjs` | One-command Ollama setup: probe, pull, embed smoke test, atomic config merge | `runSetup`, `resolveConfigPath`, `defaultRunPull` |
+| `lib/init-hosts.mjs` | Local host detection, symlink inspection and manual host instructions for the init wizard | `detectHosts`, `inspectSymlinkAction`, `formatManualHostInstructions` |
+| `lib/init-plan.mjs` | Read-only setup planning, config preservation, validation and preview formatting | `buildInitPlan`, `formatInitPlan` |
+| `lib/init-apply.mjs` | Backups, atomic config writes, confirmed symlink replacement and partial-failure reporting | `backupFile`, `writeFileAtomic`, `applyInitPlan` |
+| `lib/init-wizard.mjs` | Explicit interactive/non-interactive installation wizard, optional routing choices and verification | `parseInitArgs`, `runInitWizard` |
 | `lib/plugins.mjs` | Antigravity plugin state, mode classification, token estimates, audit report | `readEnabledPlugins`, `classifyPluginMode`, `estimatePlugin`, `scanPlugins`, `formatScanReport`, `disablePlugin` |
 | `lib/usage.mjs` | Usage tracking, Stop transcript processing, idle sweep | `resolveDataDir`, `usageFilePath`, `loadUsage`, `saveUsageAtomic`, `recordOnDemand`, `sweepIdlePlugins`, `processStopEvent` |
 | `lib/session-start.mjs` | Concise SessionStart alerts and optional idle auto-disable | `buildSessionStartMessage` |

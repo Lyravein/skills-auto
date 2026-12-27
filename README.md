@@ -43,6 +43,34 @@ match exactly only with one. The last prompt is chitchat: Layer 0 skips it, so s
 Requires Node.js 20+ on `PATH`. Keep the package folder layout intact: adapters resolve the core relative to
 their real path. If you move files around, set `SKILLS_AUTO_CORE=/absolute/path/to/bin/skills-route.mjs`.
 
+### Setup wizard
+
+`skills-route init` configures detected hosts and previews every planned change before writing. It is separate from
+`skills-route setup`, which remains the Ollama embedding probe/pull/smoke-test command.
+
+```bash
+node bin/skills-route.mjs init --dry-run
+node bin/skills-route.mjs init --host opencode,antigravity --yes
+node bin/skills-route.mjs init --host claude --lexical-only
+```
+
+Host selection is repeatable or comma-separated: `opencode`, `antigravity`, `claude`, and `portable`. OpenCode and
+Antigravity native integrations are installed with symlinks after confirmation. Existing config is preserved, invalid
+config is never overwritten, updates create a `.bak.<timestamp>` backup, and repeated runs are idempotent. `--dry-run`
+prints the preview without writing. Interactive runs ask before applying; `--yes` accepts the plan. Optional routing
+flags include `--embedding` (Ollama is checked only after confirmation), `--llm-base-url`, `--llm-model`,
+`--llm-api-key-env`, `--system-one-endpoint`, `--system-one-model`, `--system-one-api-key-env`, `--summary`, and
+`--switcher`. API keys are referenced only by environment-variable name and are never stored. System One is shadow mode
+and does not alter routing. Cache remains enabled by default; disable it with `cache.enabled: false` or
+`SKILLS_AUTO_DISCOVERY_CACHE=0`.
+
+OpenCode and the Antigravity native hook have doctor checks. Claude Code is manual: run `claude --plugin-dir <pkgRoot>`
+using `.claude-plugin/plugin.json` and `hooks/hooks.json`. Portable installation is manual: add `<pkgRoot>` as a plugin
+using `plugin.json` and `hooks.json`. Antigravity App and IDE are NOT verified; successful config or symlink creation
+does not demonstrate compatibility. If a later step fails, init reports applied steps and backups. Roll back manually
+with `cp <backup> <original>` for config backups, `mv <backup> <link>` for replaced symlinks, and `rm <link>` for new
+symlinks created by init. Do not remove links that existed before the run.
+
 ### OpenCode
 
 ```bash
