@@ -13,6 +13,7 @@ stays under 300 lines.
 | `lib/config.mjs` | Defaults, config loading and injection normalization | `DEFAULT_CONFIG`, `loadConfig`, `mergeConfig`, `normalizeInjection` |
 | `lib/trace.mjs` | Per-request measurements, adapter delivery, bounded local records and latest session status | `decision`, `status`, `MAX_TRACE_RECORDS`, `resolveTraceDir`, `listTraceFiles`, `safeId` |
 | `lib/trace-stats.mjs` | Read-only trace aggregation report | `stats`, `percentile` |
+| `lib/trace-stats-system-one.mjs` | System One shadow aggregation and compact report section | `systemOneStats`, `systemOneSection` |
 | `lib/doctor.mjs` | Registration, storage, discovery and isolated routing checks | `doctor` |
 | `lib/state.mjs` | Session state, atomic writes, pruning | `stateFilePath`, `readState`, `writeState`, `resetSession`, `pruneState`, `sessionKey`, `promptHash` |
 | `lib/discovery.mjs` | YAML subset, skill parsing (including optional frontmatter `summary`), root scanning | `parseFrontmatter`, `parseSkillFile`, `discoverSkills` |
@@ -21,6 +22,7 @@ stays under 300 lines.
 | `lib/injection.mjs` | Full, summary and hint injection, injection plan modes, client output shapes | `buildInjection`, `buildInjectionPlan`, `formatOutput`, `escapeXmlAttr` |
 | `lib/embedding.mjs` | Ollama client, vector cache, cosine, tiering | `embedTexts`, `scoreEmbedding`, `loadVectorCache`, `saveVectorCache`, `cosine`, `classifySimilarity` |
 | `lib/llm.mjs` | Optional OpenAI-compatible tie-breaker | `llmRoute` |
+| `lib/system-one.mjs` | Provider-agnostic System One shadow client, endpoint validation, provider label derivation, request builder, strict response parser, config normalizer | `normalizeSystemOne`, `isSystemOneEndpoint`, `isSystemOneUrl`, `deriveProviderLabel`, `buildSystemOneRequest`, `parseSystemOneResponse`, `runSystemOneShadow`, `MIN_SHADOW_CONFIDENCE` |
 | `lib/setup.mjs` | One-command Ollama setup: probe, pull, embed smoke test, atomic config merge | `runSetup`, `resolveConfigPath`, `defaultRunPull` |
 | `lib/plugins.mjs` | Antigravity plugin state, mode classification, token estimates, audit report | `readEnabledPlugins`, `classifyPluginMode`, `estimatePlugin`, `scanPlugins`, `formatScanReport`, `disablePlugin` |
 | `lib/usage.mjs` | Usage tracking, Stop transcript processing, idle sweep | `resolveDataDir`, `usageFilePath`, `loadUsage`, `saveUsageAtomic`, `recordOnDemand`, `sweepIdlePlugins`, `processStopEvent` |
@@ -74,6 +76,84 @@ returns `{ text, mode, summarySource }` with `mode` in `full`, `summary`,
 `summarySource`, never the summary text. `trace-stats.mjs` shows an Injection
 mode breakdown and a Summary source breakdown when those fields exist, mapping
 older records without them to `unspecified` at display time.
+
+## System One shadow mode
+
+`systemOne` is a provider-agnostic protocol disabled by default. The config
+shape is `{ enabled, endpoint, model, apiKeyEnv, timeoutMs, maxCandidates }`
+with defaults `enabled: false`, empty `endpoint`, empty `model`, empty
+`apiKeyEnv`, `timeoutMs: 800`, and `maxCandidates: 5`. There is no built-in
+provider or default model. `lib/system-one.mjs` accepts any valid HTTPS
+endpoint with no username/password, query string, or fragment; plain HTTP is
+allowed only for `localhost`, `127.0.0.1`, and `[::1]`. Any valid path prefix
+is accepted and the request is sent to the exact trimmed `endpoint` without
+appending a path. `model` must be non-empty, at most 128 characters, with no
+whitespace or control characters. `apiKeyEnv` is either empty (keyless mode,
+no `Authorization` header) or a valid env var name matching
+`/^[A-Z_][A-Z0-9_]{0,63}$/`. `timeoutMs` must be an integer in `100..5000`
+and `maxCandidates` an integer in `2..5`. Invalid config never crashes
+routing and never enables the shadow call. When `apiKeyEnv` is non-empty the
+key is read only from `env[apiKeyEnv]`; a missing or whitespace-only value
+returns `unavailable` with zero network calls. Keys are never stored in config
+files, traces, stats, logs, or error objects.
+
+The shadow runs only after routing reaches an ambiguous outcome: lexical
+ambiguity or the embedding medium tier with close candidates. It never runs for
+exact matches, clear winners, chitchat, empty prompts, repeated prompts, dedupe,
+or host-command skips. The request is one `POST` to the exact endpoint with
+`Content-Type: application/json` and, when a key is present,
+`Authorization: Bearer <key>`. It passes `redirect: "error"` and treats 3xx as
+failed, uses an `AbortController` timeout covering fetch and body read, and
+never retries. The body is the standard `{ model, state, questions: { skill:
+{ type: "choice", instructions, criteria } } }` contract. The prompt is capped
+at 500 characters, candidates at `maxCandidates` (at most 5), ids and names at
+80 characters, and descriptions at 240 characters; `none` is always appended.
+Skill bodies, file paths, the full catalog, session history, unrelated config,
+and extra secrets are never sent. The response is strictly validated
+(`answers.skill.type === "choice"`, choice in candidates plus `none`,
+plain-object probabilities with finite values in `[0, 1]`), and foreign fields
+are ignored. `none`, null confidence, or confidence below `0.5` becomes
+`abstain` (effective choice `none` for agreement); higher-confidence
+candidates become `ok`; timeouts, network errors, redirects, non-2xx
+responses, bad JSON, unknown choices, and malformed probabilities become
+`failed` with null result fields. Response bodies and the API key are never
+logged.
+
+The result is read-only telemetry. It never changes the selected skill,
+confidence tier, injection text or mode, injected/dedupe state, retry state, or
+plugin activation. It is recorded through the `system-one` trace resolver kind
+with only `choice`, `topProb`, `confidence`, `agreement` (`agree` or
+`disagree` against the actual routing outcome, else null), a sanitized
+`provider` label (derived from the endpoint hostname, `localhost` for loopback,
+lowercase hostname label up to 64 characters, or null), and a sanitized
+`model` label (at most 64 characters, or null). Raw prompts, descriptions, full
+URLs, request bodies, response bodies, API keys, exceptions, and foreign fields
+never enter the trace. `lib/trace-stats-system-one.mjs` aggregates only these
+sanitized entries into count, provider label counts, model counts, status
+counts, latency p50/p95, selection counts, abstention rate, failure rate, and
+agreement rate, emitted as a `System One (shadow):` section only when at least
+one such entry exists. Legacy records without provider/model or with older
+provider labels remain readable.
+
+**Examples only (not officially supported or guaranteed providers).** The
+endpoint must speak the standard System One request/response format; cost and
+privacy depend on the user's chosen provider. For remote endpoints the bounded
+prompt and candidate descriptions leave the machine. No example is claimed to
+be unlimited free.
+
+| Example (unofficial) | endpoint | model | apiKeyEnv | Notes |
+| --- | --- | --- | --- | --- |
+| Nace Drex | `https://console.nace.ai/v1/systemone` | `drex-latest` | `NACE_API_KEY` | documented as resolving to `drex-max-v2.5`; docs mention a one-time signup balance, with no verified recurring monthly free allowance found in reviewed docs |
+| TypeSafe Jev | `https://api.typesafe.ai/v1/systemone` | `jev-1.16.0` | `TYPESAFE_API_KEY` | check current provider terms |
+| OpenRouter Jev | `https://openrouter.ai/api/v1/decisions` | `typesafe/jev-1.16` | `OPENROUTER_API_KEY` | check current provider terms |
+| OpenCode Console Jev free | `https://opencode.ai/inference/systemone/v1/systemone` | `jev-1.13-free` | `OPENCODE_API_KEY` | limited-time free model per provider docs; not guaranteed unlimited or permanent |
+| Local endpoint | `http://127.0.0.1:11434/v1/systemone` | `<your-local-model>` | `""` (keyless) | loopback HTTP allowed; use your local server's model id |
+
+`eval/system-one-prompts.json` holds 12 ambiguous cases. `--mock` needs no
+endpoint, API key, or network; live eval reads `endpoint`, `model`, and
+`apiKeyEnv` from `loadConfig()` and reports label agreement, abstention,
+failure, latency p50/p95, and response token usage when provided, without a
+hardcoded provider tariff.
 
 ## Host scoping
 

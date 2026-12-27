@@ -1,0 +1,62 @@
+[
+  {
+    "id": "id-banner",
+    "prompt": "tolong buat poster promosi acara sekolah dengan teks yang rapi",
+    "expected": "banner-design"
+  },
+  {
+    "id": "en-review",
+    "prompt": "review this pull request for security bugs and edge cases",
+    "expected": "code-review"
+  },
+  {
+    "id": "mixed-review",
+    "prompt": "tolong review code ini, cek bug dan security issue",
+    "expected": "code-review"
+  },
+  {
+    "id": "id-refactor",
+    "prompt": "rapikan struktur kode ini tanpa mengubah perilaku",
+    "expected": "refactor"
+  },
+  {
+    "id": "en-refactor",
+    "prompt": "clean up this function by extracting helpers without changing behavior",
+    "expected": "refactor"
+  },
+  {
+    "id": "id-commit",
+    "prompt": "tulis pesan commit yang jelas untuk diff ini",
+    "expected": "commit-message"
+  },
+  {
+    "id": "mixed-commit",
+    "prompt": "write a conventional commit message for my changes",
+    "expected": "commit-message"
+  },
+  {
+    "id": "id-docs",
+    "prompt": "update dokumentasi API dan contoh pemakaian di README",
+    "expected": "docs-writer"
+  },
+  {
+    "id": "en-caveman",
+    "prompt": "rewrite my answer like a caveman, drop filler words",
+    "expected": "caveman"
+  },
+  {
+    "id": "mixed-caveman",
+    "prompt": "jawab pakai bahasa caveman soal resep nasi goreng",
+    "expected": "caveman"
+  },
+  {
+    "id": "none-id-physics",
+    "prompt": "jelaskan teori relativitas umum dengan sederhana",
+    "expected": "none"
+  },
+  {
+    "id": "none-en-weather",
+    "prompt": "what is the weather going to be like tomorrow",
+    "expected": "none"
+  }
+]

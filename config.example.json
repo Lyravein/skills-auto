@@ -29,6 +29,14 @@
     "timeoutMs": 2500,
     "fallbackToLexical": true
   },
+  "systemOne": {
+    "enabled": false,
+    "endpoint": "",
+    "model": "",
+    "apiKeyEnv": "",
+    "timeoutMs": 800,
+    "maxCandidates": 5
+  },
   "switcher": {
     "enabled": false,
     "autoDisable": "manual",

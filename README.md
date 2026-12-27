@@ -298,6 +298,12 @@ Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`
 | `embedding.keepAlive` | `"30m"` | Sent as `keep_alive` so the model stays warm |
 | `embedding.timeoutMs` | `2500` | Embed request timeout in milliseconds |
 | `embedding.fallbackToLexical` | `true` | Fall back to the lexical scorer when embedding fails; `false` returns no match |
+| `systemOne.enabled` | `false` | Opt in to provider-agnostic System One shadow telemetry; never changes routing |
+| `systemOne.endpoint` | `""` | Full System One endpoint URL the user chooses; remote endpoints must be HTTPS, HTTP is allowed only for localhost, 127.0.0.1, or [::1]; credentials, query strings, and fragments are rejected |
+| `systemOne.model` | `""` | Model id chosen by the user (non-empty, at most 128 characters, no whitespace or control characters) |
+| `systemOne.apiKeyEnv` | `""` | Env var name holding an optional API key; empty string is keyless mode and sends no Authorization header; key is never stored in config files |
+| `systemOne.timeoutMs` | `800` | Shadow request timeout in milliseconds; valid range `100..5000` |
+| `systemOne.maxCandidates` | `5` | Maximum candidate skills sent in the shadow request; valid range `2..5` |
 | `switcher.enabled` | `false` | Enable Antigravity plugin switcher routing, alerts, and tracking |
 | `switcher.autoDisable` | `"manual"` | `manual` reports idle on-demand plugins; `idle` disables them during the SessionStart sweep |
 | `switcher.idleMinutes` | `30` | Idle minutes before an on-demand plugin is flagged or auto-disabled |
@@ -313,6 +319,90 @@ Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`
 | `injection.summary.maxChars` | `1200` | Maximum characters for a summary block; out-of-range or invalid values fall back to `1200` (config accepts 200 to 9500) |
 
 </details>
+
+### System One shadow mode (optional)
+
+System One is a provider-agnostic protocol: you choose an endpoint that speaks
+the standard System One request/response format, a model id, and optionally the
+name of an environment variable holding an API key. The feature is disabled by
+default and runs only as ambiguous-path shadow telemetry. Shadow calls never
+change selected skill, confidence, injection, dedupe, retries, or plugin
+activation.
+
+The config shape is `{ enabled, endpoint, model, apiKeyEnv, timeoutMs,
+maxCandidates }`. `enabled` must be strictly `true` to opt in; `endpoint` and
+`model` default to empty strings and nothing is guessed when they are missing.
+A remote endpoint must use `https:`; plain `http:` is accepted only for
+`localhost`, `127.0.0.1`, or `[::1]`. URLs with username/password, a query
+string, or a fragment are rejected. Any valid path prefix is allowed, and the
+request is POSTed to the exact trimmed `endpoint` with no `/v1/systemone`
+appended. `model` must be non-empty, at most 128 characters, with no whitespace
+or control characters. `apiKeyEnv` is the env var name for the optional API
+key and must match `/^[A-Z_][A-Z0-9_]{0,63}$/` when non-empty. An empty
+`apiKeyEnv` is keyless mode: no `Authorization` header is sent. When set, the
+key is read from `env[apiKeyEnv]`; a missing or whitespace-only value returns
+`unavailable` with zero network calls. The key is never stored in config
+files, traces, stats, logs, or error objects. `timeoutMs` is an integer in
+`100..5000` (default `800`) and `maxCandidates` is an integer in `2..5`
+(default `5`). Invalid config never crashes routing and never enables System
+One.
+
+The shadow runs only after routing reaches an ambiguous outcome: lexical
+ambiguity or the embedding medium tier with close candidates. It never runs for
+exact matches, clear winners, chitchat, empty prompts, repeated prompts, dedupe,
+or host-command skips. It sends one `POST` to the exact endpoint with
+`Content-Type: application/json` and, only when a key is present,
+`Authorization: Bearer <key>`. It uses `redirect: "error"` so redirects
+cannot forward credentials cross-origin (3xx responses also fail), an
+`AbortController` timeout covering fetch and body read, and no retries. The
+body is the standard `{ model, state, questions: { skill: { type: "choice",
+instructions, criteria } } }` request. The prompt is capped at 500 characters,
+candidates at `maxCandidates` (at most 5), ids and names at 80 characters, and
+descriptions at 240 characters, with a `none` option always included. Skill
+bodies, file paths, the full catalog, session history, unrelated config, and
+other secrets are never sent. Responses are validated strictly: unknown choices,
+malformed probabilities, invalid JSON, non-2xx or 3xx responses, timeouts, and
+network errors become `failed` with null result fields. A valid `none` choice,
+missing confidence, or confidence below `0.5` becomes `abstain` (treated as
+`effectiveChoice = "none"` for agreement); other valid choices become `ok`.
+
+Results are read-only trace telemetry under the `system-one` resolver kind.
+Traces store only `choice`, `topProb`, `confidence`, `agreement`, a
+sanitized provider label derived from the endpoint hostname (`localhost` for
+loopback hosts, else a lowercase hostname label up to 64 characters) or null,
+and a sanitized model label up to 64 characters or null. Raw prompts,
+descriptions, full URLs, request/response bodies, API keys, and foreign response
+fields never enter trace or stats. Legacy trace records without provider/model
+or with older provider labels remain readable. Trace summaries show a compact
+`System One (shadow):` section when entries exist, grouping counts by provider
+label and by model alongside statuses, latency p50/p95, selections, abstention
+rate, failure rate, and agreement rate.
+
+**Examples only (not officially supported or guaranteed providers).** These
+endpoints are user-configurable examples; the project does not guarantee
+availability, model names, pricing, quota, or terms. Your endpoint must speak
+the standard System One request/response format. Cost and privacy depend on the
+provider you choose. For any remote endpoint, the bounded prompt and candidate
+descriptions leave the machine; do not send data you cannot share with that
+provider. No provider below is claimed to be unlimited free.
+
+| Example (unofficial) | endpoint | model | apiKeyEnv | Notes |
+| --- | --- | --- | --- | --- |
+| Nace Drex | `https://console.nace.ai/v1/systemone` | `drex-latest` | `NACE_API_KEY` | `drex-latest` documented as resolving to `drex-max-v2.5`; docs mention a one-time signup balance, and no verified recurring monthly free allowance was found in reviewed docs |
+| TypeSafe Jev | `https://api.typesafe.ai/v1/systemone` | `jev-1.16.0` | `TYPESAFE_API_KEY` | Example endpoint/model pair; check current provider terms |
+| OpenRouter Jev | `https://openrouter.ai/api/v1/decisions` | `typesafe/jev-1.16` | `OPENROUTER_API_KEY` | Example route/model pair; check current provider terms |
+| OpenCode Console Jev free | `https://opencode.ai/inference/systemone/v1/systemone` | `jev-1.13-free` | `OPENCODE_API_KEY` | Limited-time free model per its provider docs; not guaranteed unlimited or permanent |
+| Local endpoint | `http://127.0.0.1:11434/v1/systemone` | `<your-local-model>` | `""` (keyless) | Local HTTP is allowed for loopback; set `model` to your local server's model id |
+
+Eval fixture: `eval/system-one-prompts.json` contains 12 ambiguous cases.
+`node eval/run-system-one-eval.mjs --mock` runs them with a local mock
+response and no endpoint, API key, or network calls. Without `--mock`, the live
+runner reads `endpoint`, `model`, and `apiKeyEnv` from local `loadConfig()`;
+if endpoint or model is missing it exits cleanly with a clear message and never
+guesses a provider or model, and if a configured key environment variable is
+missing it reports that without asking for a pasted key. It reports label
+agreement, abstention rate, failure rate, latency p50/p95, and token usage when
+the response provides it, without hardcoding provider pricing.
 
 ## Architecture and Tests
 
@@ -330,7 +420,9 @@ skills-auto/
 │   ├── injection.mjs               # tiered injection and output formats
 │   ├── embedding.mjs               # Ollama client, vector cache, cosine, tiering
 │   ├── llm.mjs                     # optional OpenAI-compatible tie-breaker
+│   ├── system-one.mjs              # provider-agnostic System One shadow client
 │   ├── trace.mjs                   # private decision history and status
+│   ├── trace-stats-system-one.mjs  # System One shadow aggregation
 │   ├── doctor.mjs                  # installation checks and isolated routing probes
 │   ├── setup.mjs                   # one-command Ollama setup
 │   ├── plugins.mjs                 # Antigravity plugin state, modes, token estimate, audit

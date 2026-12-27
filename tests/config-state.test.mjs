@@ -58,6 +58,14 @@ test("DEFAULT_CONFIG pins hardened defaults", () => {
     timeoutMs: 2500,
     fallbackToLexical: true,
   })
+  assert.deepEqual(DEFAULT_CONFIG.systemOne, {
+    enabled: false,
+    endpoint: "",
+    model: "",
+    apiKeyEnv: "",
+    timeoutMs: 800,
+    maxCandidates: 5,
+  })
   assert.deepEqual(DEFAULT_CONFIG.injection, {
     summary: { enabled: false, minBodyChars: 4000, maxChars: 1200 },
   })
@@ -91,6 +99,125 @@ test("loadConfig deep merges embedding and llm blocks", () => {
 
     const injectionOverride = loadConfig({ injection: { summary: { enabled: true, maxChars: 600 } } })
     assert.deepEqual(injectionOverride.injection.summary, { enabled: true, minBodyChars: 4000, maxChars: 600 })
+
+    const systemOneOverride = loadConfig({
+      systemOne: {
+        enabled: true,
+        endpoint: "  https://gateway.example.test/custom/prefix  ",
+        model: "  custom-model-v1  ",
+        apiKeyEnv: "  MODEL_KEY  ",
+        timeoutMs: 1500,
+        maxCandidates: 3,
+      },
+    })
+    assert.deepEqual(systemOneOverride.systemOne, {
+      enabled: true,
+      endpoint: "https://gateway.example.test/custom/prefix",
+      model: "custom-model-v1",
+      apiKeyEnv: "MODEL_KEY",
+      timeoutMs: 1500,
+      maxCandidates: 3,
+    })
+    assert.equal("provider" in systemOneOverride.systemOne, false)
+
+    const keyless = loadConfig({
+      systemOne: {
+        enabled: true,
+        endpoint: "http://127.0.0.1:11434/v1/systemone",
+        model: "local-model",
+        apiKeyEnv: "",
+      },
+    })
+    assert.equal(keyless.systemOne.enabled, true)
+    assert.equal(keyless.systemOne.apiKeyEnv, "")
+  } finally {
+    if (prev === undefined) delete process.env.SKILLS_AUTO_CONFIG
+    else process.env.SKILLS_AUTO_CONFIG = prev
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("loadConfig normalizes systemOne and disables invalid config", () => {
+  const dir = tempDir()
+  const prev = process.env.SKILLS_AUTO_CONFIG
+  try {
+    const file = path.join(dir, "config.json")
+    fs.writeFileSync(file, JSON.stringify({
+      systemOne: {
+        enabled: true,
+        provider: "typesafe",
+        baseUrl: "https://api.typesafe.ai/",
+        endpoint: "https://gateway.example.test/custom/prefix",
+        model: " custom-model ",
+        apiKeyEnv: "MODEL_KEY",
+        apiKey: "sk-secret",
+      },
+    }))
+    process.env.SKILLS_AUTO_CONFIG = file
+    const valid = loadConfig()
+    assert.deepEqual(valid.systemOne, {
+      enabled: true,
+      endpoint: "https://gateway.example.test/custom/prefix",
+      model: "custom-model",
+      apiKeyEnv: "MODEL_KEY",
+      timeoutMs: 800,
+      maxCandidates: 5,
+    })
+    assert.equal("provider" in valid.systemOne, false)
+    assert.equal("baseUrl" in valid.systemOne, false)
+    assert.equal("apiKey" in valid.systemOne, false)
+
+    const cases = [
+      { enabled: "true", endpoint: "https://gateway.example.test", model: "m" },
+      { enabled: true, endpoint: "", model: "m" },
+      { enabled: true, endpoint: "http://remote.example.test", model: "m" },
+      { enabled: true, endpoint: "https://user:pass@remote.example.test", model: "m" },
+      { enabled: true, endpoint: "https://user@remote.example.test", model: "m" },
+      { enabled: true, endpoint: "https://remote.example.test?x=1", model: "m" },
+      { enabled: true, endpoint: "https://remote.example.test#frag", model: "m" },
+      { enabled: true, endpoint: "https://remote.example.test", model: "   " },
+      { enabled: true, endpoint: "https://remote.example.test", model: "bad model" },
+      { enabled: true, endpoint: "https://remote.example.test", model: "x".repeat(129) },
+      { enabled: true, endpoint: "https://remote.example.test", model: "m", apiKeyEnv: "bad-env" },
+    ]
+    for (const systemOne of cases) {
+      const cfg = loadConfig({ systemOne })
+      assert.equal(cfg.systemOne.enabled, false, JSON.stringify(systemOne))
+      if (systemOne.apiKeyEnv === "bad-env") assert.equal(cfg.systemOne.apiKeyEnv, "")
+    }
+
+    process.env.SKILLS_AUTO_CONFIG = path.join(dir, "absent.json")
+    const legacy = loadConfig({
+      systemOne: { enabled: true, provider: "typesafe", baseUrl: "https://api.typesafe.ai", model: "m" },
+    })
+    assert.equal(legacy.systemOne.enabled, false)
+    assert.equal(legacy.systemOne.endpoint, "")
+    process.env.SKILLS_AUTO_CONFIG = file
+
+    const bounds = loadConfig({
+      systemOne: { enabled: true, timeoutMs: 50, maxCandidates: 9, endpoint: "https://gateway.example.test", model: "m" },
+    })
+    assert.equal(bounds.systemOne.timeoutMs, 800)
+    assert.equal(bounds.systemOne.maxCandidates, 5)
+    const boundsHigh = loadConfig({
+      systemOne: { enabled: true, timeoutMs: 5001, maxCandidates: 1, endpoint: "https://gateway.example.test", model: "m" },
+    })
+    assert.equal(boundsHigh.systemOne.timeoutMs, 800)
+    assert.equal(boundsHigh.systemOne.maxCandidates, 5)
+    const okBounds = loadConfig({
+      systemOne: {
+        enabled: true,
+        timeoutMs: 100,
+        maxCandidates: 2,
+        apiKeyEnv: "MODEL_KEY_1",
+        endpoint: "http://[::1]:11434/custom",
+        model: "m",
+      },
+    })
+    assert.equal(okBounds.systemOne.enabled, true)
+    assert.equal(okBounds.systemOne.timeoutMs, 100)
+    assert.equal(okBounds.systemOne.maxCandidates, 2)
+    assert.equal(okBounds.systemOne.apiKeyEnv, "MODEL_KEY_1")
   } finally {
     if (prev === undefined) delete process.env.SKILLS_AUTO_CONFIG
     else process.env.SKILLS_AUTO_CONFIG = prev

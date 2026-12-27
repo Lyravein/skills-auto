@@ -17,6 +17,7 @@ import { buildIndex, exactMatch, isChitchat, scoreSkills } from "../lib/lexical.
 import { buildInjection, buildInjectionPlan, formatOutput } from "../lib/injection.mjs"
 import { scoreEmbedding } from "../lib/embedding.mjs"
 import { llmRoute } from "../lib/llm.mjs"
+import { normalizeSystemOne, runSystemOneShadow } from "../lib/system-one.mjs"
 import { runSetup } from "../lib/setup.mjs"
 import { formatScanReport, scanPlugins } from "../lib/plugins.mjs"
 import { processStopEvent, recordOnDemand, resolveDataDir } from "../lib/usage.mjs"
@@ -27,6 +28,15 @@ export { resetSession } from "../lib/state.mjs"
 export { discoverSkills, parseFrontmatter, parseSkillFile } from "../lib/discovery.mjs"
 export { buildIndex, scoreSkills, tokenize, stem } from "../lib/lexical.mjs"
 export { buildInjection, buildInjectionPlan, formatOutput } from "../lib/injection.mjs"
+export {
+  normalizeSystemOne,
+  isSystemOneEndpoint,
+  isSystemOneUrl,
+  deriveProviderLabel,
+  buildSystemOneRequest,
+  parseSystemOneResponse,
+  runSystemOneShadow,
+} from "../lib/system-one.mjs"
 export { runSetup } from "../lib/setup.mjs"
 export {
   readEnabledPlugins,
@@ -109,7 +119,7 @@ async function runRoute({
   maxChars = null,
   debug = false,
   host = "",
-}, {record, measure, resolve}) {
+}, {record, measure, resolve, resolver}) {
   const cfg = config ?? loadConfig()
   const dir = stateDir || process.env.SKILLS_AUTO_STATE_DIR || cfg.stateDir || path.join(os.tmpdir(), "skills-auto")
   const stateFile = stateFilePath(dir, sessionKey({ sessionId, cwd }))
@@ -195,6 +205,32 @@ async function runRoute({
     return done(layer, confidence, picked, injection, scores, plan)
   }
 
+  const systemOneCfg = normalizeSystemOne(cfg.systemOne)
+  // Read-only shadow telemetry. It runs only on ambiguous paths and never
+  // changes selection, confidence, injection, state, dedupe, or retry.
+  const shadow = async (result, candidates) => {
+    if (!systemOneCfg.enabled || !Array.isArray(candidates) || candidates.length < 2) return result
+    try {
+      const s = await runSystemOneShadow({ prompt: promptText, candidates, config: systemOneCfg })
+      const usable = s.status === "ok" || s.status === "abstain"
+      const choice = usable ? (s.choice ?? "none") : null
+      const effectiveChoice = s.status === "abstain" ? "none" : choice
+      const actualId = result?.skills?.[0]?.id ?? "none"
+      const agreement = usable ? (effectiveChoice === actualId ? "agree" : "disagree") : null
+      resolver("system-one", s.status, s.latency, {
+        choice,
+        topProb: s.topProb,
+        confidence: s.confidence,
+        agreement,
+        provider: s.provider,
+        model: s.model,
+      })
+    } catch {
+      // Shadow failures are telemetry only.
+    }
+    return result
+  }
+
   // Layer 1: exact match bypasses thresholds and min match units.
   const exact = measure('scoring', () => exactMatch(skills, promptText))
   if (exact?.skill) {
@@ -227,6 +263,11 @@ async function runRoute({
         const floor = confidence === "high"
           ? (Number.isFinite(embedding.highThreshold) ? embedding.highThreshold : DEFAULT_CONFIG.embedding.highThreshold)
           : (Number.isFinite(embedding.mediumThreshold) ? embedding.mediumThreshold : DEFAULT_CONFIG.embedding.mediumThreshold)
+        const shadowCandidates = confidence === "medium"
+          ? ranked
+            .filter((entry) => Number.isFinite(entry.score) && entry.score >= floor)
+            .slice(0, systemOneCfg.maxCandidates)
+          : []
         const picked = [top.skill]
         for (const entry of ranked.slice(1)) {
           if (picked.length >= maxSkills) break
@@ -247,11 +288,11 @@ async function runRoute({
             const choice = await resolve('llm', () => llmRoute({ prompt: promptText, candidates: mediumCandidates, llm: cfg.llm }))
             if (choice?.skill && !state.injected[choice.skill.id]) {
               record.llmPicked = true
-              return emit([choice.skill], "embedding", "medium", ranked)
+              return shadow(emit([choice.skill], "embedding", "medium", ranked), shadowCandidates)
             }
           }
         }
-        return emit(picked, "embedding", confidence, ranked)
+        return shadow(emit(picked, "embedding", confidence, ranked), shadowCandidates)
       }
     } else if (!allowLexical) return skip('resolver-failed', 'embedding')
   }
@@ -265,17 +306,23 @@ async function runRoute({
   if (state.injected[winner.skill.id]) return skip('dedupe', 'lexical', scored)
 
   let picked = [winner.skill]
+  const shadowCandidates = ambiguous
+    ? candidates.slice(0, systemOneCfg.maxCandidates)
+    : []
   if (ambiguous) {
     const choice = await resolve('llm', () => llmRoute({ prompt: promptText, candidates: candidates.slice(0, 3), llm: cfg.llm }))
-    if (choice === undefined) return skip('resolver-failed', 'lexical', scored)
-    if (choice === null || choice === 'unavailable') return skip('ambiguous', 'lexical', scored)
+    if (choice === undefined) return shadow(skip('resolver-failed', 'lexical', scored), shadowCandidates)
+    if (choice === null || choice === 'unavailable') {
+      return shadow(skip('ambiguous', 'lexical', scored), shadowCandidates)
+    }
     record.llmPicked = true
     if (state.injected[choice.skill.id]) return skip('dedupe', 'lexical', scored)
     picked = [choice.skill]
   } else if (maxSkills > 1) {
     picked = pickLexicalSkills(candidates, winner, state, maxSkills)
   }
-  return emit(picked, "lexical", "high", scored)
+  const result = emit(picked, "lexical", "high", scored)
+  return ambiguous ? shadow(result, shadowCandidates) : result
 }
 
 function pickInputField(input, keys) {
