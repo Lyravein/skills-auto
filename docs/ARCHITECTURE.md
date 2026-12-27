@@ -17,6 +17,7 @@ stays under 300 lines.
 | `lib/doctor.mjs` | Registration, storage, discovery and isolated routing checks | `doctor` |
 | `lib/state.mjs` | Session state, atomic writes, pruning | `stateFilePath`, `readState`, `writeState`, `resetSession`, `pruneState`, `sessionKey`, `promptHash` |
 | `lib/discovery.mjs` | YAML subset, skill parsing (including optional frontmatter `summary`), root scanning | `parseFrontmatter`, `parseSkillFile`, `discoverSkills` |
+| `lib/discovery-cache.mjs` | Metadata-only discovery cache and persisted lexical index maps | `loadDiscoveryCache`, `saveDiscoveryCache`, `scanSkillFiles`, `hydrateSkillBody`, `cacheFingerprint`, `resolveCacheDir` |
 | `lib/lexical.mjs` | Tokenizing, TF-IDF index, scoring, exact match, chitchat | `tokenize`, `stem`, `buildIndex`, `scoreSkills`, `exactMatch`, `isChitchat`, `CHITCHAT_WORDS` |
 | `lib/summary.mjs` | Compact skill summary extraction with optional frontmatter source | `extractSummary` |
 | `lib/injection.mjs` | Full, summary and hint injection, injection plan modes, client output shapes | `buildInjection`, `buildInjectionPlan`, `formatOutput`, `escapeXmlAttr` |
@@ -211,6 +212,11 @@ Lexical scoring requires a matched term containing a letter. Numbers can support
   `--state-dir` flag, `SKILLS_AUTO_STATE_DIR`, config `stateDir`, then
   `os.tmpdir()/skills-auto`. State files older than `stateMaxAgeDays` (default
   7) are pruned on write.
+- Discovery cache: metadata parsed from skill frontmatter and lexical index maps
+  are cached under `~/.cache/skills-auto` by default. Skill bodies are never
+  stored there and are read from the selected skill file when injection is
+  built. Cache entries are validated against skill file identity and metadata.
+  `cache.enabled: false` or `SKILLS_AUTO_DISCOVERY_CACHE=0` disables it.
 - Embedding vector cache:
   `<cacheDir>/embeddings-<sha256(model).slice(0, 16)>.json` with `model`, `dim`,
   and `entries`. `cacheDir` resolves from `SKILLS_AUTO_CACHE_DIR`, config

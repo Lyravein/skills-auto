@@ -8,6 +8,10 @@
   "extraSkillDirs": [],
   "stateMaxAgeDays": 7,
   "stateDir": "",
+  "cache": {
+    "enabled": true,
+    "dir": ""
+  },
   "llm": {
     "enabled": false,
     "baseUrl": "",

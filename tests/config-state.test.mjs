@@ -37,6 +37,7 @@ test("DEFAULT_CONFIG pins hardened defaults", () => {
   assert.deepEqual(DEFAULT_CONFIG.extraSkillDirs, [])
   assert.equal(DEFAULT_CONFIG.stateMaxAgeDays, 7)
   assert.equal(DEFAULT_CONFIG.stateDir, "")
+  assert.deepEqual(DEFAULT_CONFIG.cache, { enabled: true, dir: "" })
   assert.deepEqual(DEFAULT_CONFIG.llm, {
     enabled: false,
     baseUrl: "",
@@ -228,6 +229,12 @@ test("loadConfig normalizes systemOne and disables invalid config", () => {
 test("config.example.json matches DEFAULT_CONFIG", () => {
   const example = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "config.example.json"), "utf8"))
   assert.deepEqual(example, DEFAULT_CONFIG)
+})
+
+test("invalid cache config falls back to safe defaults", () => {
+  const cfg = loadConfig({ cache: { enabled: "false", dir: 42 } })
+  assert.deepEqual(cfg.cache, { enabled: true, dir: "" })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "config.example.json"), "utf8")).cache, DEFAULT_CONFIG.cache)
 })
 
 test("writeState and readState round trip", () => {

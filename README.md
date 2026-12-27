@@ -96,6 +96,22 @@ prompt
 
 `SessionStart` resets session state. Oversized skills are truncated with a pointer to the full file, and every block keeps a valid closing tag.
 
+### Discovery and lexical index cache
+
+Discovery metadata and lexical index maps are cached locally to avoid rescanning
+and rebuilding the index on every route. Skill bodies are never cached: the
+selected skill file is read fresh when its injection is built. The default
+location is `~/.cache/skills-auto`; override it with `SKILLS_AUTO_CACHE_DIR` or
+`cache.dir` in config. Disable the discovery cache with `cache.enabled: false`
+or `SKILLS_AUTO_DISCOVERY_CACHE=0`.
+
+Entries are checked against each skill's file path, real path, plugin key, size,
+nanosecond modification and change times, and inode, as well as a discovery
+fingerprint covering cwd, host, roots, disabled skills, switcher settings, and
+plugin state. Filesystems with coarse timestamp granularity can make rapid
+same-size edits harder to distinguish, though size, change time, and inode are
+also checked.
+
 ### Tiered injection
 
 | Tier | When it applies | What gets injected | Size |
@@ -281,6 +297,8 @@ Env vars: `SKILLS_AUTO_CONFIG`, `SKILLS_AUTO_STATE_DIR`, `SKILLS_AUTO_CACHE_DIR`
 | `extraSkillDirs` | `[]` | Additional skill roots (`~` expanded) |
 | `stateMaxAgeDays` | `7` | State files older than this are pruned on write |
 | `stateDir` | `""` | State directory; empty uses `SKILLS_AUTO_STATE_DIR` or `os.tmpdir()/skills-auto` |
+| `cache.enabled` | `true` | Enable metadata-only discovery and lexical index caching |
+| `cache.dir` | `""` | Discovery cache directory; empty uses `SKILLS_AUTO_CACHE_DIR` or `~/.cache/skills-auto` |
 | `llm.enabled` | `false` | Enable the optional LLM tie-breaker for ambiguous lexical candidates |
 | `llm.baseUrl` | `""` | OpenAI-compatible base URL |
 | `llm.model` | `""` | Tie-breaker model id |

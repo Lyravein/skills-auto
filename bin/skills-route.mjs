@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url"
 import { DEFAULT_CONFIG, loadConfig } from "../lib/config.mjs"
 import { promptHash, readState, resetSession, sessionKey, stateFilePath, writeState } from "../lib/state.mjs"
 import { discoverSkills } from "../lib/discovery.mjs"
+import { hydrateSkillBody, loadDiscoveryCache, saveDiscoveryCache } from "../lib/discovery-cache.mjs"
 import { buildIndex, exactMatch, isChitchat, scoreSkills } from "../lib/lexical.mjs"
 import { buildInjection, buildInjectionPlan, formatOutput } from "../lib/injection.mjs"
 import { scoreEmbedding } from "../lib/embedding.mjs"
@@ -26,6 +27,15 @@ import { buildSessionStartMessage } from "../lib/session-start.mjs"
 export { DEFAULT_CONFIG, loadConfig } from "../lib/config.mjs"
 export { resetSession } from "../lib/state.mjs"
 export { discoverSkills, parseFrontmatter, parseSkillFile } from "../lib/discovery.mjs"
+export {
+  CACHE_VERSION,
+  cacheFingerprint,
+  hydrateSkillBody,
+  loadDiscoveryCache,
+  resolveCacheDir,
+  saveDiscoveryCache,
+  scanSkillFiles,
+} from "../lib/discovery-cache.mjs"
 export { buildIndex, scoreSkills, tokenize, stem } from "../lib/lexical.mjs"
 export { buildInjection, buildInjectionPlan, formatOutput } from "../lib/injection.mjs"
 export {
@@ -71,11 +81,11 @@ function isHostCommand(promptText, host) {
   return Boolean(match && commands.has(match[1].toLowerCase()))
 }
 
-function evaluateLexical(promptText, skills, cfg, measure) {
+function evaluateLexical(promptText, skills, cfg, measure, prebuiltIndex = null) {
   const minLexicalMatches = Number.isFinite(cfg.minLexicalMatches) ? cfg.minLexicalMatches : DEFAULT_CONFIG.minLexicalMatches
   const threshold = Number.isFinite(cfg.threshold) ? cfg.threshold : DEFAULT_CONFIG.threshold
   const margin = Number.isFinite(cfg.margin) ? cfg.margin : DEFAULT_CONFIG.margin
-  const index = measure('index', () => buildIndex(skills))
+  const index = prebuiltIndex ?? measure('index', () => buildIndex(skills))
   const scored = measure('scoring', () => scoreSkills(promptText, index, { minLexicalMatches }))
   const candidates = scored.filter((entry) => entry.score >= threshold)
   const winner = candidates[0] ?? null
@@ -178,7 +188,35 @@ async function runRoute({
   if (isChitchat(promptText)) return skip('chitchat')
   if (isHostCommand(promptText, host)) return skip('host-command')
 
-  const skills = measure('discovery', () => discoverSkills({ cwd, home, config: cfg, includeGlobal, extraSkillDirs, host }))
+  const cacheEnabled = cfg.cache?.enabled !== false && process.env.SKILLS_AUTO_DISCOVERY_CACHE !== "0"
+  let skills
+  let lexicalIndex
+  let cacheStatus = "disabled"
+  if (cacheEnabled) {
+    const lookup = measure('discovery', () => loadDiscoveryCache({
+      cwd, home, config: cfg, includeGlobal, extraSkillDirs, host,
+    }))
+    if (lookup.status === "hit") {
+      cacheStatus = "hit"
+      skills = lookup.skills
+      lexicalIndex = lookup.index
+    } else {
+      cacheStatus = lookup.status
+      skills = measure('discovery', () => discoverSkills({ cwd, home, config: cfg, includeGlobal, extraSkillDirs, host }))
+      lexicalIndex = measure('index', () => buildIndex(skills))
+      saveDiscoveryCache({
+        cacheDir: lookup.cacheDir,
+        fingerprint: lookup.fingerprint,
+        files: lookup.files,
+        skills,
+        index: lexicalIndex,
+      })
+    }
+  } else {
+    skills = measure('discovery', () => discoverSkills({ cwd, home, config: cfg, includeGlobal, extraSkillDirs, host }))
+    lexicalIndex = measure('index', () => buildIndex(skills))
+  }
+  record.cache = cacheStatus
   record.skillCount = skills.length
   skillCount = skills.length
   const maxSkills = Math.max(1, cfg.maxSkills ?? 1)
@@ -186,11 +224,14 @@ async function runRoute({
   // Emit a match only when an injection is produced, recording the dedupe
   // markers and the last prompt hash in the same state write.
   const emit = (picked, layer, confidence, scores) => {
+    const prepared = cacheStatus === "hit"
+      ? picked.map((skill) => hydrateSkillBody(skill) ?? skill)
+      : picked
     const summary = layer === "exact" ? null : cfg.injection?.summary
-    const plan = measure('injection', () => buildInjectionPlan(picked, { maxChars: budget, confidence, summary }))
+    const plan = measure('injection', () => buildInjectionPlan(prepared, { maxChars: budget, confidence, summary }))
     const injection = plan.text
     if (!injection) return skip('empty-injection', layer, scores)
-    for (const skill of picked) {
+    for (const skill of prepared) {
       if (confidence === "medium") continue
       if (skill.plugin?.enabled !== false || skill.plugin?.mode !== "enable-subagent") continue
       try {
@@ -200,9 +241,9 @@ async function runRoute({
       }
     }
     const now = Date.now()
-    for (const skill of picked) state.injected[skill.id] = now
+    for (const skill of prepared) state.injected[skill.id] = now
     remember()
-    return done(layer, confidence, picked, injection, scores, plan)
+    return done(layer, confidence, prepared, injection, scores, plan)
   }
 
   const systemOneCfg = normalizeSystemOne(cfg.systemOne)
@@ -252,7 +293,7 @@ async function runRoute({
       } else {
         // Medium tier prefers an unambiguous lexical winner over the embedding pick.
         if (confidence === "medium" && allowLexical) {
-          const lexical = evaluateLexical(promptText, skills, cfg, measure)
+          const lexical = evaluateLexical(promptText, skills, cfg, measure, lexicalIndex)
           if (lexical.winner && !lexical.ambiguous) {
             if (state.injected[lexical.winner.skill.id]) return skip('dedupe', 'lexical', lexical.scored)
             const pickedLexical = pickLexicalSkills(lexical.candidates, lexical.winner, state, maxSkills)
@@ -298,7 +339,7 @@ async function runRoute({
   }
 
   // Layer 2: lexical scorer, the default and the embedding fallback.
-  const lexical = evaluateLexical(promptText, skills, cfg, measure)
+  const lexical = evaluateLexical(promptText, skills, cfg, measure, lexicalIndex)
   const { scored, candidates, winner, ambiguous } = lexical
   if (!winner) return skip(skills.length ? 'below-threshold' : 'no-skills', 'lexical', scored)
 
